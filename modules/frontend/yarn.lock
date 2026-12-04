@@ -1162,65 +1162,164 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@next/env@npm:16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "@next/env@npm:16.5.0-canary.36"
-  checksum: 10/3109bcec66119e66ba8d036da2fe9629892e9a2cf683e94282240d5eb21bb97705bb990f69c02ebcb365d414322fa6392b762a4859efef274bef2f08cc851ce0
+"@next/env@npm:16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "@next/env@npm:16.5.0-rc.0"
+  checksum: 10/bba9b65bfd4bfc90750fb6d30c522136cdaf397d40b8aa9bf3be8be1bbb66445b84629091f5365427e26f453023329229ef1fbbbca9ac6843c969151520a9f94
   languageName: node
   linkType: hard
 
-"@next/swc-darwin-arm64@npm:16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "@next/swc-darwin-arm64@npm:16.5.0-canary.36"
+"@next/safe-image-optimization-darwin-arm64@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization-darwin-arm64@npm:0.0.2"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@next/swc-darwin-x64@npm:16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "@next/swc-darwin-x64@npm:16.5.0-canary.36"
+"@next/safe-image-optimization-darwin-x64@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization-darwin-x64@npm:0.0.2"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@next/swc-linux-arm64-gnu@npm:16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "@next/swc-linux-arm64-gnu@npm:16.5.0-canary.36"
+"@next/safe-image-optimization-linux-arm64-gnu@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization-linux-arm64-gnu@npm:0.0.2"
   conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@next/swc-linux-arm64-musl@npm:16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "@next/swc-linux-arm64-musl@npm:16.5.0-canary.36"
+"@next/safe-image-optimization-linux-arm64-musl@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization-linux-arm64-musl@npm:0.0.2"
   conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
 
-"@next/swc-linux-x64-gnu@npm:16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "@next/swc-linux-x64-gnu@npm:16.5.0-canary.36"
+"@next/safe-image-optimization-linux-riscv64-gnu@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization-linux-riscv64-gnu@npm:0.0.2"
+  conditions: os=linux & cpu=riscv64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@next/safe-image-optimization-linux-x64-gnu@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization-linux-x64-gnu@npm:0.0.2"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@next/swc-linux-x64-musl@npm:16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "@next/swc-linux-x64-musl@npm:16.5.0-canary.36"
+"@next/safe-image-optimization-linux-x64-musl@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization-linux-x64-musl@npm:0.0.2"
   conditions: os=linux & cpu=x64 & libc=musl
   languageName: node
   linkType: hard
 
-"@next/swc-win32-arm64-msvc@npm:16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "@next/swc-win32-arm64-msvc@npm:16.5.0-canary.36"
+"@next/safe-image-optimization-win32-arm64-msvc@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization-win32-arm64-msvc@npm:0.0.2"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@next/swc-win32-x64-msvc@npm:16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "@next/swc-win32-x64-msvc@npm:16.5.0-canary.36"
+"@next/safe-image-optimization-win32-x64-msvc@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization-win32-x64-msvc@npm:0.0.2"
+  conditions: os=win32 & cpu=x64
+  languageName: node
+  linkType: hard
+
+"@next/safe-image-optimization@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@next/safe-image-optimization@npm:0.0.2"
+  dependencies:
+    "@next/safe-image-optimization-darwin-arm64": "npm:0.0.2"
+    "@next/safe-image-optimization-darwin-x64": "npm:0.0.2"
+    "@next/safe-image-optimization-linux-arm64-gnu": "npm:0.0.2"
+    "@next/safe-image-optimization-linux-arm64-musl": "npm:0.0.2"
+    "@next/safe-image-optimization-linux-riscv64-gnu": "npm:0.0.2"
+    "@next/safe-image-optimization-linux-x64-gnu": "npm:0.0.2"
+    "@next/safe-image-optimization-linux-x64-musl": "npm:0.0.2"
+    "@next/safe-image-optimization-win32-arm64-msvc": "npm:0.0.2"
+    "@next/safe-image-optimization-win32-x64-msvc": "npm:0.0.2"
+  dependenciesMeta:
+    "@next/safe-image-optimization-darwin-arm64":
+      optional: true
+    "@next/safe-image-optimization-darwin-x64":
+      optional: true
+    "@next/safe-image-optimization-linux-arm64-gnu":
+      optional: true
+    "@next/safe-image-optimization-linux-arm64-musl":
+      optional: true
+    "@next/safe-image-optimization-linux-riscv64-gnu":
+      optional: true
+    "@next/safe-image-optimization-linux-x64-gnu":
+      optional: true
+    "@next/safe-image-optimization-linux-x64-musl":
+      optional: true
+    "@next/safe-image-optimization-win32-arm64-msvc":
+      optional: true
+    "@next/safe-image-optimization-win32-x64-msvc":
+      optional: true
+  checksum: 10/60da02d5c6c10c477592b45da913c097abe6121d6521114cdc21e3601536ca6a3c71f42e612bf06c1979acb76130e958ae843ed6da6ad0adf7b92cf9f54e861e
+  languageName: node
+  linkType: hard
+
+"@next/swc-darwin-arm64@npm:16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "@next/swc-darwin-arm64@npm:16.5.0-rc.0"
+  conditions: os=darwin & cpu=arm64
+  languageName: node
+  linkType: hard
+
+"@next/swc-darwin-x64@npm:16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "@next/swc-darwin-x64@npm:16.5.0-rc.0"
+  conditions: os=darwin & cpu=x64
+  languageName: node
+  linkType: hard
+
+"@next/swc-linux-arm64-gnu@npm:16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "@next/swc-linux-arm64-gnu@npm:16.5.0-rc.0"
+  conditions: os=linux & cpu=arm64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@next/swc-linux-arm64-musl@npm:16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "@next/swc-linux-arm64-musl@npm:16.5.0-rc.0"
+  conditions: os=linux & cpu=arm64 & libc=musl
+  languageName: node
+  linkType: hard
+
+"@next/swc-linux-x64-gnu@npm:16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "@next/swc-linux-x64-gnu@npm:16.5.0-rc.0"
+  conditions: os=linux & cpu=x64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@next/swc-linux-x64-musl@npm:16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "@next/swc-linux-x64-musl@npm:16.5.0-rc.0"
+  conditions: os=linux & cpu=x64 & libc=musl
+  languageName: node
+  linkType: hard
+
+"@next/swc-win32-arm64-msvc@npm:16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "@next/swc-win32-arm64-msvc@npm:16.5.0-rc.0"
+  conditions: os=win32 & cpu=arm64
+  languageName: node
+  linkType: hard
+
+"@next/swc-win32-x64-msvc@npm:16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "@next/swc-win32-x64-msvc@npm:16.5.0-rc.0"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -1912,12 +2011,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@swc/helpers@npm:0.5.23":
-  version: 0.5.23
-  resolution: "@swc/helpers@npm:0.5.23"
-  dependencies:
-    tslib: "npm:^2.8.0"
-  checksum: 10/899c9761e827d5bf504bd02067596cfe59ad6c7d6b6f0691a2fb05acf3e6c2954ddece7e15d4a6a81e8d95c81500652e6abec326c6c9bbb50bc3e2141696de43
+"@swc/helpers@npm:0.5.24":
+  version: 0.5.24
+  resolution: "@swc/helpers@npm:0.5.24"
+  checksum: 10/8e42d7b15d173c54003f4e66bd9d4bf120f6a5a662d232f942e528aaf057fc4ef176e562967c4fa05cf38bd85fa4b21ddb9a512016ebd74996eb0c9e3a4a7fad
   languageName: node
   linkType: hard
 
@@ -2191,19 +2288,19 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/lodash@npm:^4.17.27":
-  version: 4.17.27
-  resolution: "@types/lodash@npm:4.17.27"
-  checksum: 10/ae02ef86268664e5a024fd1a7d907b676fe7cd9b58b52bdddc7c42c7ffb3d05e869f6bd13e3e6cbb4001cac1d072f5e2a6e5deed2ef7dc62d7853fc735a077be
+"@types/lodash@npm:^4.17.28":
+  version: 4.17.28
+  resolution: "@types/lodash@npm:4.17.28"
+  checksum: 10/8164e097e5439a891ce126de06aa917c40f7758902394d780ea9fac66c5d383dda70e79182cf682d0842dc6cc5f22aee3539fe813df2a368d25cc2944038c90d
   languageName: node
   linkType: hard
 
-"@types/node@npm:^26.6.5":
-  version: 26.6.5
-  resolution: "@types/node@npm:26.6.5"
+"@types/node@npm:^26.6.11":
+  version: 26.6.11
+  resolution: "@types/node@npm:26.6.11"
   dependencies:
     undici-types: "npm:~8.9.0"
-  checksum: 10/03780cc68280b566af47c0f673318e665258dbdcc953737a83c11593424d55aecb8b2642a573da33f76cb4dd5457379548388b78ab284cb3b762030e5d58b252
+  checksum: 10/684887f6f6d1fec32605d9707a11614ededc482b270708d7da0aad6ef2a8641d3aad52c060178450373f88d770743cd43f0d43f9d977da6813b020639e800f58
   languageName: node
   linkType: hard
 
@@ -2234,12 +2331,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/react@npm:^19.3.0":
-  version: 19.3.0
-  resolution: "@types/react@npm:19.3.0"
+"@types/react@npm:^19.3.3":
+  version: 19.3.3
+  resolution: "@types/react@npm:19.3.3"
   dependencies:
     csstype: "npm:^3.2.2"
-  checksum: 10/2f4589222fd9c512e1ef78e65f334ade8777400add8ec0803fcc3a044761679b7984ba8410a890af24255383c3251a568bb692b60acfa22397ba0a64b2e032bf
+  checksum: 10/d892d32fa78dcc07f937640e32815e8f792d664b661f2cf960d4f84f4799a0b774fbd45ee0ed6490040635038f3cee3a6bea641743be39c6965e8f4575accbcb
   languageName: node
   linkType: hard
 
@@ -3350,10 +3447,10 @@ __metadata:
     "@tailwindcss/postcss": "npm:^4.3.5"
     "@tanstack/react-query": "npm:^5.104.5"
     "@tanstack/react-table": "npm:^9.3.1"
-    "@types/lodash": "npm:^4.17.27"
+    "@types/lodash": "npm:^4.17.28"
     "@types/lodash-es": "npm:^4.17.12"
-    "@types/node": "npm:^26.6.5"
-    "@types/react": "npm:^19.3.0"
+    "@types/node": "npm:^26.6.11"
+    "@types/react": "npm:^19.3.3"
     "@types/react-dom": "npm:^19.3.0"
     "@types/react-is": "npm:^19.3.0"
     "@vercel/analytics": "npm:^2.0.1"
@@ -3369,7 +3466,7 @@ __metadata:
     jotai: "npm:^3.0.1"
     lodash-es: "npm:^4.18.1"
     lucide-react: "npm:^1.73.0"
-    next: "npm:^16.5.0-canary.36"
+    next: "npm:^16.5.0-rc.0"
     next-themes: "npm:^0.4.6"
     postcss: "npm:^8.5.31"
     react: "npm:19.3.1"
@@ -4246,20 +4343,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"next@npm:^16.5.0-canary.36":
-  version: 16.5.0-canary.36
-  resolution: "next@npm:16.5.0-canary.36"
+"next@npm:^16.5.0-rc.0":
+  version: 16.5.0-rc.0
+  resolution: "next@npm:16.5.0-rc.0"
   dependencies:
-    "@next/env": "npm:16.5.0-canary.36"
-    "@next/swc-darwin-arm64": "npm:16.5.0-canary.36"
-    "@next/swc-darwin-x64": "npm:16.5.0-canary.36"
-    "@next/swc-linux-arm64-gnu": "npm:16.5.0-canary.36"
-    "@next/swc-linux-arm64-musl": "npm:16.5.0-canary.36"
-    "@next/swc-linux-x64-gnu": "npm:16.5.0-canary.36"
-    "@next/swc-linux-x64-musl": "npm:16.5.0-canary.36"
-    "@next/swc-win32-arm64-msvc": "npm:16.5.0-canary.36"
-    "@next/swc-win32-x64-msvc": "npm:16.5.0-canary.36"
-    "@swc/helpers": "npm:0.5.23"
+    "@next/env": "npm:16.5.0-rc.0"
+    "@next/safe-image-optimization": "npm:0.0.2"
+    "@next/swc-darwin-arm64": "npm:16.5.0-rc.0"
+    "@next/swc-darwin-x64": "npm:16.5.0-rc.0"
+    "@next/swc-linux-arm64-gnu": "npm:16.5.0-rc.0"
+    "@next/swc-linux-arm64-musl": "npm:16.5.0-rc.0"
+    "@next/swc-linux-x64-gnu": "npm:16.5.0-rc.0"
+    "@next/swc-linux-x64-musl": "npm:16.5.0-rc.0"
+    "@next/swc-win32-arm64-msvc": "npm:16.5.0-rc.0"
+    "@next/swc-win32-x64-msvc": "npm:16.5.0-rc.0"
+    "@swc/helpers": "npm:0.5.24"
     baseline-browser-mapping: "npm:^2.9.19"
     caniuse-lite: "npm:^1.0.30001579"
     postcss: "npm:8.5.23"
@@ -4302,7 +4400,7 @@ __metadata:
       optional: true
   bin:
     next: ./dist/bin/next
-  checksum: 10/0b9ad72e1cbb55056d9317d2f4045516560fee301219e3fe434ff888928c1f6d967dbca670dc7d7d4e4521705cd9fabf3b22ef7d39b63481954ad932f5ce547f
+  checksum: 10/f2d9c342045e32c200e4b2622119efbaba025f4ec0fe62a3ec3362dda4f4cdfbf4bc413e6733f2e302a36f8a000df3582b163465c5ef3bee6eb35fd97b1aafcd
   languageName: node
   linkType: hard
 
@@ -5354,7 +5452,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tslib@npm:^2.0.1, tslib@npm:^2.4.0, tslib@npm:^2.8.0, tslib@npm:^2.8.1":
+"tslib@npm:^2.0.1, tslib@npm:^2.4.0, tslib@npm:^2.8.1":
   version: 2.8.1
   resolution: "tslib@npm:2.8.1"
   checksum: 10/3e2e043d5c2316461cb54e5c7fe02c30ef6dccb3384717ca22ae5c6b5bc95232a6241df19c622d9c73b809bea33b187f6dbc73030963e29950c2141bc32a79f7
