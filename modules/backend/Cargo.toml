@@ -55,5 +55,5 @@ proptest = { version = "1.11.0", features = ["regex-syntax"] }
 tungstenite = "0.30.0"
 
 [profile.release]
-lto = "fat"
+lto = "thin"
 codegen-units = 1
