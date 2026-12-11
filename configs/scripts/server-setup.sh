@@ -1,6 +1,15 @@
 #!/bin/bash
 
+set -e
+
 DOMAIN="api.videoprocessing.app"
+
+# Run from the directory holding docker-compose.prod.yml and the configs
+cd "$(dirname "$0")"
+
+# Pull and (re)start the backend for the IMAGE_TAG written to .env
+docker compose --file docker-compose.prod.yml pull backend
+docker compose --file docker-compose.prod.yml up -d backend
 
 # Expose the .well-known/acme-challenge/ directory so Let's Encrypt can verify the domain.
 

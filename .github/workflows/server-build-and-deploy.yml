@@ -8,10 +8,16 @@ on:
         default: false
         type: boolean
 
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     name: Server build and deploy
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment: production
     steps:
       - name: Checkout code
@@ -21,15 +27,8 @@ jobs:
         id: tag
         run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
-      - name: Setup system dependencies
-        if: ${{ !inputs.skip_build }}
-        uses: ./.github/actions/setup-system-deps
-
-      - name: Setup Cargo
-        if: ${{ !inputs.skip_build }}
-        uses: ./.github/actions/setup-cargo
-
       - name: Log in to Docker Hub
+        if: ${{ !inputs.skip_build }}
         uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -41,8 +40,6 @@ jobs:
 
       - name: Build and Push Docker Image
         if: ${{ !inputs.skip_build }}
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -57,7 +54,7 @@ jobs:
       - name: Fix permissions for upload
         run: chmod +r ./docker-compose.prod.yml
 
-      - name: Upload files to ssh server
+      - name: Upload compose file to ssh server
         uses: appleboy/scp-action@v1.0.0
         with:
           host: ${{ secrets.HETZNER_HOST }}
@@ -67,7 +64,7 @@ jobs:
           source: "docker-compose.prod.yml"
           target: "/root/server/"
 
-      - name: Upload files to ssh server
+      - name: Upload nginx configs and scripts to ssh server
         uses: appleboy/scp-action@v1.0.0
         with:
           host: ${{ secrets.HETZNER_HOST }}
@@ -80,66 +77,100 @@ jobs:
 
       - name: Write env variables to host
         uses: appleboy/ssh-action@v1.2.5
+        env:
+          NEW_TAG: ${{ !inputs.skip_build && steps.tag.outputs.sha || '' }}
+          POSTGRES_DB: ${{ vars.POSTGRES_DB }}
+          POSTGRES_HOST: ${{ vars.POSTGRES_HOST }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          POSTGRES_PORT: ${{ vars.POSTGRES_PORT }}
+          POSTGRES_USER: ${{ vars.POSTGRES_USER }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKEND_HOST: ${{ vars.BACKEND_HOST }}
+          BACKEND_HTTP_PORT: ${{ vars.BACKEND_HTTP_PORT }}
+          BACKEND_JWT_SECRET: ${{ secrets.BACKEND_JWT_SECRET }}
+          BACKEND_CORS_ORIGINS: ${{ vars.BACKEND_CORS_ORIGINS }}
+          BACKEND_DB_MAX_CONNECTIONS: ${{ vars.BACKEND_DB_MAX_CONNECTIONS }}
+          BACKEND_VIDEO_MAX_BODY_SIZE: ${{ vars.BACKEND_VIDEO_MAX_BODY_SIZE }}
+          BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC: ${{ vars.BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC }}
+          BACKEND_VIDEO_RATE_LIMIT_SIZE: ${{ vars.BACKEND_VIDEO_RATE_LIMIT_SIZE }}
+          BACKEND_VIDEO_INSPECT_TIMEOUT: ${{ vars.BACKEND_VIDEO_INSPECT_TIMEOUT }}
+          BACKEND_VIDEO_PROCESS_TIMEOUT: ${{ vars.BACKEND_VIDEO_PROCESS_TIMEOUT }}
+          BACKEND_VIDEO_MOCK_PASSWORD_HASH: ${{ vars.BACKEND_VIDEO_MOCK_PASSWORD_HASH }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          BACKEND_FRONTEND_URL: ${{ vars.BACKEND_FRONTEND_URL }}
+          BACKEND_PASSWORD_RESET_TTL_MIN: ${{ vars.BACKEND_PASSWORD_RESET_TTL_MIN }}
+          BACKEND_SMTP_HOST: ${{ vars.BACKEND_SMTP_HOST }}
+          BACKEND_SMTP_PORT: ${{ vars.BACKEND_SMTP_PORT }}
+          BACKEND_SMTP_USERNAME: ${{ secrets.BACKEND_SMTP_USERNAME }}
+          BACKEND_SMTP_PASSWORD: ${{ secrets.BACKEND_SMTP_PASSWORD }}
+          BACKEND_SMTP_FROM: ${{ vars.BACKEND_SMTP_FROM }}
+          BACKEND_SMTP_TLS: ${{ vars.BACKEND_SMTP_TLS }}
         with:
           host: ${{ secrets.HETZNER_HOST }}
           username: root
           key: ${{ secrets.HETZNER_SSH_KEY }}
           passphrase: ${{ secrets.HETZNER_PASSPHRASE }}
+          # Values are exported as env vars on the host instead of being templated into the
+          # script, so special characters in secrets can't break or inject into the shell.
+          envs: NEW_TAG,POSTGRES_DB,POSTGRES_HOST,POSTGRES_PASSWORD,POSTGRES_PORT,POSTGRES_USER,DATABASE_URL,BACKEND_HOST,BACKEND_HTTP_PORT,BACKEND_JWT_SECRET,BACKEND_CORS_ORIGINS,BACKEND_DB_MAX_CONNECTIONS,BACKEND_VIDEO_MAX_BODY_SIZE,BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC,BACKEND_VIDEO_RATE_LIMIT_SIZE,BACKEND_VIDEO_INSPECT_TIMEOUT,BACKEND_VIDEO_PROCESS_TIMEOUT,BACKEND_VIDEO_MOCK_PASSWORD_HASH,SENTRY_DSN,BACKEND_FRONTEND_URL,BACKEND_PASSWORD_RESET_TTL_MIN,BACKEND_SMTP_HOST,BACKEND_SMTP_PORT,BACKEND_SMTP_USERNAME,BACKEND_SMTP_PASSWORD,BACKEND_SMTP_FROM,BACKEND_SMTP_TLS
           script: |
+            set -e
+
             # Determine image tag value
-            NEW_TAG="${{ !inputs.skip_build && steps.tag.outputs.sha || '' }}"
             CURRENT_TAG=$(grep '^IMAGE_TAG=' /root/server/.env 2>/dev/null | cut -d= -f2- || true)
             IMAGE_TAG=${NEW_TAG:-${CURRENT_TAG:-latest}}
-            
-            # Ensure env file exists
+
             mkdir -p /root/server
-            touch /root/server/.env
             {
-              printf "%s=%s\n" IMAGE_TAG $IMAGE_TAG
-              printf "%s=%s\n" IS_PRODUCTION true
-              printf "%s=%s\n" POSTGRES_DB ${{ vars.POSTGRES_DB }}
-              printf "%s=%s\n" POSTGRES_HOST ${{ vars.POSTGRES_HOST }}
-              printf "%s=%s\n" POSTGRES_PASSWORD ${{ secrets.POSTGRES_PASSWORD }}
-              printf "%s=%s\n" POSTGRES_PORT ${{ vars.POSTGRES_PORT }}
-              printf "%s=%s\n" POSTGRES_USER ${{ vars.POSTGRES_USER }}
-              printf "%s=%s\n" DATABASE_URL ${{ secrets.DATABASE_URL }}
-              printf "%s=%s\n" BACKEND_HOST ${{ vars.BACKEND_HOST }}
-              printf "%s=%s\n" BACKEND_HTTP_PORT ${{ vars.BACKEND_HTTP_PORT }}
-              printf "%s=%s\n" BACKEND_JWT_SECRET ${{ secrets.BACKEND_JWT_SECRET }}
-              printf "%s=%s\n" BACKEND_CORS_ORIGINS ${{ vars.BACKEND_CORS_ORIGINS }}
-              printf "%s=%s\n" BACKEND_DB_MAX_CONNECTIONS ${{ vars.BACKEND_DB_MAX_CONNECTIONS }}
-              printf "%s=%s\n" BACKEND_VIDEO_MAX_BODY_SIZE ${{ vars.BACKEND_VIDEO_MAX_BODY_SIZE }}
-              printf "%s=%s\n" BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC ${{ vars.BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC }}
-              printf "%s=%s\n" BACKEND_VIDEO_RATE_LIMIT_SIZE ${{ vars.BACKEND_VIDEO_RATE_LIMIT_SIZE }}
-              printf "%s=%s\n" BACKEND_VIDEO_INSPECT_TIMEOUT ${{ vars.BACKEND_VIDEO_INSPECT_TIMEOUT }}
-              printf "%s=%s\n" BACKEND_VIDEO_PROCESS_TIMEOUT ${{ vars.BACKEND_VIDEO_PROCESS_TIMEOUT }}
-              printf "%s=%s\n" BACKEND_VIDEO_MOCK_PASSWORD_HASH ${{ vars.BACKEND_VIDEO_MOCK_PASSWORD_HASH }}
-              printf "%s=%s\n" SENTRY_DSN ${{ secrets.SENTRY_DSN }}
-              printf "%s=%s\n" BACKEND_FRONTEND_URL ${{ vars.BACKEND_FRONTEND_URL }}
-              printf "%s=%s\n" BACKEND_PASSWORD_RESET_TTL_MIN ${{ vars.BACKEND_PASSWORD_RESET_TTL_MIN }}
-              printf "%s=%s\n" BACKEND_SMTP_HOST ${{ vars.BACKEND_SMTP_HOST }}
-              printf "%s=%s\n" BACKEND_SMTP_PORT ${{ vars.BACKEND_SMTP_PORT }}
-              printf "%s=%s\n" BACKEND_SMTP_USERNAME ${{ secrets.BACKEND_SMTP_USERNAME }}
-              printf "%s=%s\n" BACKEND_SMTP_PASSWORD ${{ secrets.BACKEND_SMTP_PASSWORD }}
-              printf "%s=%s\n" BACKEND_SMTP_FROM ${{ vars.BACKEND_SMTP_FROM }}
-              printf "%s=%s\n" BACKEND_SMTP_TLS ${{ vars.BACKEND_SMTP_TLS }}
+              printf '%s=%s\n' IMAGE_TAG "$IMAGE_TAG"
+              printf '%s=%s\n' IS_PRODUCTION true
+              printf '%s=%s\n' POSTGRES_DB "$POSTGRES_DB"
+              printf '%s=%s\n' POSTGRES_HOST "$POSTGRES_HOST"
+              printf '%s=%s\n' POSTGRES_PASSWORD "$POSTGRES_PASSWORD"
+              printf '%s=%s\n' POSTGRES_PORT "$POSTGRES_PORT"
+              printf '%s=%s\n' POSTGRES_USER "$POSTGRES_USER"
+              printf '%s=%s\n' DATABASE_URL "$DATABASE_URL"
+              printf '%s=%s\n' BACKEND_HOST "$BACKEND_HOST"
+              printf '%s=%s\n' BACKEND_HTTP_PORT "$BACKEND_HTTP_PORT"
+              printf '%s=%s\n' BACKEND_JWT_SECRET "$BACKEND_JWT_SECRET"
+              printf '%s=%s\n' BACKEND_CORS_ORIGINS "$BACKEND_CORS_ORIGINS"
+              printf '%s=%s\n' BACKEND_DB_MAX_CONNECTIONS "$BACKEND_DB_MAX_CONNECTIONS"
+              printf '%s=%s\n' BACKEND_VIDEO_MAX_BODY_SIZE "$BACKEND_VIDEO_MAX_BODY_SIZE"
+              printf '%s=%s\n' BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC "$BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC"
+              printf '%s=%s\n' BACKEND_VIDEO_RATE_LIMIT_SIZE "$BACKEND_VIDEO_RATE_LIMIT_SIZE"
+              printf '%s=%s\n' BACKEND_VIDEO_INSPECT_TIMEOUT "$BACKEND_VIDEO_INSPECT_TIMEOUT"
+              printf '%s=%s\n' BACKEND_VIDEO_PROCESS_TIMEOUT "$BACKEND_VIDEO_PROCESS_TIMEOUT"
+              printf '%s=%s\n' BACKEND_VIDEO_MOCK_PASSWORD_HASH "$BACKEND_VIDEO_MOCK_PASSWORD_HASH"
+              printf '%s=%s\n' SENTRY_DSN "$SENTRY_DSN"
+              printf '%s=%s\n' BACKEND_FRONTEND_URL "$BACKEND_FRONTEND_URL"
+              printf '%s=%s\n' BACKEND_PASSWORD_RESET_TTL_MIN "$BACKEND_PASSWORD_RESET_TTL_MIN"
+              printf '%s=%s\n' BACKEND_SMTP_HOST "$BACKEND_SMTP_HOST"
+              printf '%s=%s\n' BACKEND_SMTP_PORT "$BACKEND_SMTP_PORT"
+              printf '%s=%s\n' BACKEND_SMTP_USERNAME "$BACKEND_SMTP_USERNAME"
+              printf '%s=%s\n' BACKEND_SMTP_PASSWORD "$BACKEND_SMTP_PASSWORD"
+              printf '%s=%s\n' BACKEND_SMTP_FROM "$BACKEND_SMTP_FROM"
+              printf '%s=%s\n' BACKEND_SMTP_TLS "$BACKEND_SMTP_TLS"
             } > /root/server/.env.new
-            
+
             # replace old env file with new one
+            chmod 600 /root/server/.env.new
             mv /root/server/.env.new /root/server/.env
-            chmod 600 /root/server/.env
 
       - name: Pull docker image and restart server
         uses: appleboy/ssh-action@v1.2.5
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         with:
           host: ${{ secrets.HETZNER_HOST }}
           username: root
           key: ${{ secrets.HETZNER_SSH_KEY }}
           passphrase: ${{ secrets.HETZNER_PASSPHRASE }}
+          envs: DOCKERHUB_USERNAME,DOCKERHUB_TOKEN
           script: |
-            echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
-            cd /root/server
-            ./server-setup.sh
+            set -e
+            printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+            /root/server/server-setup.sh
 
       - name: Cleanup old images
         uses: appleboy/ssh-action@v1.2.5

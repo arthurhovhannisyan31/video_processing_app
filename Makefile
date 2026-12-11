@@ -2,8 +2,10 @@
 
 REPO_ROOT := $(shell git rev-parse --show-toplevel)
 
-dev:
+run:
 	docker compose --file docker-compose.dev.yml --env-file .env.container up
+stop:
+	docker compose --file docker-compose.dev.yml --env-file .env.container down
 prepare:
 	./configs/git/setup.sh
 	make prepare-backend

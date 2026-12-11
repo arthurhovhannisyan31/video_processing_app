@@ -4,21 +4,16 @@ description: Restore cargo cache and install dependencies
 runs:
   using: "composite"
   steps:
-    - name: Restore cargo cache
-      uses: actions/cache@v6
+    - uses: Swatinem/rust-cache@v2
       with:
-        path: |
-          ~/.cargo/bin
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
-        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-
+        workspaces: modules/backend
+
     - name: Install cargo-binstall
       uses: cargo-bins/cargo-binstall@main
+
     - name: Install cargo-nextest
       uses: taiki-e/install-action@nextest
+
     - name: Install SQLx CLI via binstall
       run: cargo binstall sqlx-cli --secure -y
       shell: bash

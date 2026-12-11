@@ -40,24 +40,32 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
       - name: Setup system dependencies
         uses: ./.github/actions/setup-system-deps
+
       - name: Setup Cargo
         uses: ./.github/actions/setup-cargo
+
       - name: Setup NodeJS
         uses: ./.github/actions/setup-nodejs
+
       - name: Run Database Migrations
         run: cd modules/backend && cargo sqlx migrate run
+
       - name: Generate openapi client
         run: |
           make generate-openapi
           make prepare-frontend-local
+
       - name: Validate code
         run: |
           make check
+
       - name: Validate linters
         run: |
           make format-check
+
       - name: Validate tests
         run: |
           make test
