@@ -6,17 +6,17 @@ use axum::extract::{DefaultBodyLimit, Multipart, State, WebSocketUpgrade};
 use axum::response::IntoResponse;
 use axum::routing::{any, post};
 use axum::{Json, Router};
-use axum_session::Session;
-use axum_session_sqlx::SessionPgPool;
 use serde_json::json;
 use tower_governor::GovernorLayer;
 use tower_governor::key_extractor::SmartIpKeyExtractor;
 use tracing::error;
+use uuid::Uuid;
 
 use crate::core::app_config::AppConfig;
 use crate::core::app_state::AppState;
 use crate::core::error::{ApplicationError, ErrorBody, ServerError};
 use crate::core::governor::build_rate_limiter_config;
+use crate::core::session::SessionId;
 use crate::features::video::inspect::dto::VideoInspectionResponse;
 use crate::features::video::model::VideoStateProgress;
 use crate::features::video::process::configs::mime_type;
@@ -72,11 +72,9 @@ pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerE
 pub async fn inspect_video(
   State(app_config): State<Arc<AppConfig>>,
   State(video_state): State<Arc<VideoState>>,
-  session: Session<SessionPgPool>,
+  SessionId(session_id): SessionId,
   media_data: Multipart,
 ) -> Result<impl IntoResponse, ApplicationError> {
-  let session_id = session.get_session_id();
-
   let media_meta_data = video_state
     .video_service
     .inspect(media_data, session_id, app_config.video.inspect_timeout)
@@ -113,11 +111,9 @@ pub async fn inspect_video(
 pub async fn process_video(
   State(app_config): State<Arc<AppConfig>>,
   State(video_state): State<Arc<VideoState>>,
-  session: Session<SessionPgPool>,
+  SessionId(session_id): SessionId,
   media_data: Multipart,
 ) -> Result<impl IntoResponse, ApplicationError> {
-  let session_id = session.get_session_id();
-
   Ok(
     video_state
       .video_service
@@ -144,19 +140,16 @@ pub async fn process_video(
 )]
 pub async fn websocket_handler(
   State(video_state): State<Arc<VideoState>>,
-  session: Session<SessionPgPool>,
+  SessionId(session_id): SessionId,
   ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-  let session_id = session.get_session_id();
-  let session_id_clone = session_id.clone();
-
   ws.on_failed_upgrade(move |err| {
-    error!(session_id = %session_id_clone, error = %err, "Error upgrading websocket for user");
+    error!(session_id = %session_id, error = %err, "Error upgrading websocket for user");
   })
   .on_upgrade(move |socket| handle_socket(socket, session_id, video_state))
 }
 
-async fn handle_socket(socket: WebSocket, session_id: String, video_state: Arc<VideoState>) {
+async fn handle_socket(socket: WebSocket, session_id: Uuid, video_state: Arc<VideoState>) {
   let _ = video_state
     .video_service
     .handle_socket(socket, session_id)

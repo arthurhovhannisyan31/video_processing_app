@@ -1,9 +1,33 @@
-use axum_session::{SessionConfig, SessionStore};
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use axum_session::{Session, SessionConfig, SessionStore};
 use axum_session_sqlx::SessionPgPool;
 use sqlx::PgPool;
+use uuid::Uuid;
 
-use crate::core::error::{ServerError, StartupError};
+use crate::core::error::{ApplicationError, ServerError, StartupError};
 use crate::features::auth::constants::SESSION_COOKIE_PATH;
+
+/// Session id of the current request, parsed as a `Uuid`.
+///
+/// `axum_session` exposes the id as a `String`. Cookies are not signed, so the id is whatever the
+/// client sent, and a value that is not a UUID is rejected as a bad request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SessionId(pub Uuid);
+
+impl<S: Send + Sync> FromRequestParts<S> for SessionId {
+  type Rejection = ApplicationError;
+
+  async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+    let session = Session::<SessionPgPool>::from_request_parts(parts, state)
+      .await
+      .map_err(|(_, msg)| ApplicationError::Internal(msg.to_string()))?;
+
+    Uuid::parse_str(&session.get_session_id())
+      .map(SessionId)
+      .map_err(|_| ApplicationError::BadRequest("Invalid session id".to_string()))
+  }
+}
 
 pub async fn build_session_store(
   pool: PgPool,

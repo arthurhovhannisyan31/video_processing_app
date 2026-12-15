@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer};
 use tokio::fs::File;
 use tokio::io;
 use tokio::io::{AsyncWriteExt, BufWriter};
+use uuid::Uuid;
 
 use crate::core::error::{InputError, ServerError};
 use crate::core::hash::calculate_hash;
@@ -148,7 +149,7 @@ pub async fn read_form_data_to_file(
 
 pub async fn get_file_duration(
   file_name: &str,
-  session_id: &str,
+  session_id: Uuid,
   local_path: &str,
   media_data_cache: &MediaDataCache,
   video_inspect_timeout: Duration,

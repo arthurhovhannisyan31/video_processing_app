@@ -14,6 +14,7 @@ use tempfile::TempDir;
 use tokio::io;
 use tokio::sync::{Semaphore, mpsc};
 use tracing::{error, warn};
+use uuid::Uuid;
 
 use crate::core::app_config::VideoConfig;
 use crate::core::error::ServerError;
@@ -26,7 +27,7 @@ use crate::features::video::process::configs::OUTPUT_PATH_SUFFIX;
 use crate::features::video::process::helpers::get_args;
 use crate::features::video::{inspect, process};
 
-pub type VideoWsConnectionsMap = RwLock<HashMap<String, mpsc::Sender<VideoStateProgress>>>;
+pub type VideoWsConnectionsMap = RwLock<HashMap<Uuid, mpsc::Sender<VideoStateProgress>>>;
 
 pub struct VideoService {
   pub connections_map: VideoWsConnectionsMap,
@@ -53,7 +54,7 @@ impl VideoService {
   pub async fn inspect(
     &self,
     media_data: Multipart,
-    session_id: String,
+    session_id: Uuid,
     video_inspect_timeout: Duration,
   ) -> Result<MediaMetadata, ServerError> {
     let temp_dir = TempDir::new().map_err(|err| {
@@ -79,7 +80,7 @@ impl VideoService {
   pub async fn process(
     &self,
     media_data: Multipart,
-    session_id: String,
+    session_id: Uuid,
     video_config: &VideoConfig,
   ) -> Result<Response<Body>, ServerError> {
     let temp_dir = TempDir::new().map_err(|err| {
@@ -101,7 +102,7 @@ impl VideoService {
     )?;
     let duration = get_file_duration(
       &process_meta.file_name,
-      &session_id,
+      session_id,
       &process_meta.local_path,
       &self.media_data_cache,
       video_config.inspect_timeout,
@@ -117,7 +118,7 @@ impl VideoService {
       ffmpeg_args,
       &process_meta.file_name,
       &self.connections_map,
-      &session_id,
+      session_id,
       duration,
       video_config.process_timeout,
     )
@@ -127,14 +128,14 @@ impl VideoService {
     process::build_response::build_response(&output_meta, &process_meta.format.mime_type).await
   }
 
-  pub async fn handle_socket(&self, socket: WebSocket, session_id: String) {
+  pub async fn handle_socket(&self, socket: WebSocket, session_id: Uuid) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<VideoStateProgress>(10);
 
     let mut has_conflict = false;
     {
       let mut connections_map = self.connections_map.write();
-      match connections_map.entry(session_id.clone()) {
+      match connections_map.entry(session_id) {
         Entry::Vacant(v) => {
           v.insert(tx);
         }
