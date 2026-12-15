@@ -10,7 +10,7 @@ Do NOT interview the user — just synthesize what you already know.
 
 1. Explore the repo to understand the current state of the codebase, if you haven't already.
 
-2. Use the template below to write the PRD. The PRD should be written in the `prd/prd-name.md` file.
+2. Use the template below to write the PRD. The PRD should be written in the `docs/<feature_name>/prd/prd-name.md` file.
 
 <prd-template>
 
