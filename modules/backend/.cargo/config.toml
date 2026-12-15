@@ -3,3 +3,4 @@ sqlx-prepare = "sqlx prepare --workspace"
 
 [env]
 RUSTC_ICE = { value = "0", force = true }
+DATABASE_URL = { value = "postgresql://postgres:postgres@localhost:5432/video_processing_app" }
