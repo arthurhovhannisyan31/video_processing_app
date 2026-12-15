@@ -39,17 +39,3 @@ pub mod field_name {
   pub const PRESET: &str = "preset";
   pub const QUALITY: &str = "quality";
 }
-
-pub enum JobType {
-  Inspection,
-  Processing,
-  Upload,
-  Process,
-  Download,
-}
-
-pub enum JobProgress {
-  Start,
-  Error,
-  Finish,
-}

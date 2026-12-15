@@ -1,3 +1,5 @@
+use std::fmt::{Debug, Formatter};
+
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum_session::{Session, SessionConfig, SessionStore};
@@ -12,8 +14,17 @@ use crate::features::auth::constants::SESSION_COOKIE_PATH;
 ///
 /// `axum_session` exposes the id as a `String`. Cookies are not signed, so the id is whatever the
 /// client sent, and a value that is not a UUID is rejected as a bad request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// The id is the session cookie, so it has no `Display` and `Debug` hides it: it must never reach
+/// logs or responses.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SessionId(pub Uuid);
+
+impl Debug for SessionId {
+  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    f.write_str("SessionId(***)")
+  }
+}
 
 impl<S: Send + Sync> FromRequestParts<S> for SessionId {
   type Rejection = ApplicationError;

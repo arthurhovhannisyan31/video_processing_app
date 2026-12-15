@@ -1,0 +1,241 @@
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+use tracing::error;
+use uuid::Uuid;
+
+use crate::core::error::DomainError;
+use crate::features::jobs::model::{
+  Job, JobId, JobLog, JobProgress, JobStatus, JobType, NewJobLog, Owner, StatusTransition,
+};
+
+#[async_trait]
+pub trait JobRepository: Send + Sync {
+  /// Creates a job in `inspecting` and writes the optional first log row in the same transaction
+  async fn create(&self, owner: &Owner, log: Option<NewJobLog>) -> Result<Job, DomainError>;
+  async fn find(&self, owner: &Owner, id: JobId) -> Result<Option<Job>, DomainError>;
+  /// Applies the transition only if the job is still in `transition.from`, together with its
+  /// log row. Returns `false`, writing nothing, when the job is gone or in another status.
+  /// Not scoped by owner: callers check ownership first, workers have none.
+  async fn transition(&self, id: JobId, transition: StatusTransition) -> Result<bool, DomainError>;
+  async fn add_log(&self, id: JobId, log: NewJobLog) -> Result<JobLog, DomainError>;
+  /// Logs of the job, oldest first; empty when the job doesn't belong to `owner`
+  async fn list_logs(&self, owner: &Owner, id: JobId) -> Result<Vec<JobLog>, DomainError>;
+  /// Deletes the job with its files and logs. Returns `false` if there was nothing to delete.
+  async fn delete(&self, owner: &Owner, id: JobId) -> Result<bool, DomainError>;
+}
+
+struct JobRow {
+  id: JobId,
+  user_id: Option<Uuid>,
+  guest_session_id: Option<Uuid>,
+  status: JobStatus,
+  file_name: Option<String>,
+  options: Option<serde_json::Value>,
+  error: Option<String>,
+  attempts: i32,
+  queued_at: Option<DateTime<Utc>>,
+  started_at: Option<DateTime<Utc>>,
+  finished_at: Option<DateTime<Utc>>,
+  created_at: DateTime<Utc>,
+  updated_at: DateTime<Utc>,
+}
+
+impl TryFrom<JobRow> for Job {
+  type Error = DomainError;
+
+  fn try_from(row: JobRow) -> Result<Self, Self::Error> {
+    Ok(Job {
+      id: row.id,
+      owner: Owner::from_columns(row.user_id, row.guest_session_id)?,
+      status: row.status,
+      file_name: row.file_name,
+      options: row.options,
+      error: row.error,
+      attempts: row.attempts,
+      queued_at: row.queued_at,
+      started_at: row.started_at,
+      finished_at: row.finished_at,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    })
+  }
+}
+
+#[derive(Clone)]
+pub struct PostgresJobRepository {
+  pool: PgPool,
+}
+
+impl PostgresJobRepository {
+  pub fn new(pool: PgPool) -> Self {
+    Self { pool }
+  }
+}
+
+#[async_trait]
+impl JobRepository for PostgresJobRepository {
+  async fn create(&self, owner: &Owner, log: Option<NewJobLog>) -> Result<Job, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+    let mut tx = self.pool.begin().await?;
+
+    let row = sqlx::query_as!(
+      JobRow,
+      r#"
+        INSERT INTO jobs (user_id, guest_session_id, status)
+        VALUES ($1, $2, $3)
+        RETURNING id as "id: JobId", user_id, guest_session_id, status as "status: JobStatus",
+          file_name, options, error, attempts, queued_at, started_at, finished_at, created_at,
+          updated_at
+      "#,
+      user_id,
+      guest_session_id,
+      JobStatus::Inspecting.as_str(),
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .inspect_err(|err| error!(error = %err, "Failed to create job"))?;
+
+    if let Some(log) = log {
+      insert_log(&mut tx, row.id, &log).await?;
+    }
+    tx.commit().await?;
+
+    row.try_into()
+  }
+
+  async fn find(&self, owner: &Owner, id: JobId) -> Result<Option<Job>, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+
+    let row = sqlx::query_as!(
+      JobRow,
+      r#"
+        SELECT id as "id: JobId", user_id, guest_session_id, status as "status: JobStatus",
+          file_name, options, error, attempts, queued_at, started_at, finished_at, created_at,
+          updated_at
+        FROM jobs
+        WHERE id = $1 AND (user_id = $2 OR guest_session_id = $3)
+      "#,
+      id as _,
+      user_id,
+      guest_session_id,
+    )
+    .fetch_optional(&self.pool)
+    .await
+    .inspect_err(|err| error!(job_id = %id, error = %err, "Failed to find job"))?;
+
+    row.map(Job::try_from).transpose()
+  }
+
+  async fn transition(&self, id: JobId, transition: StatusTransition) -> Result<bool, DomainError> {
+    let error_message = match transition.to {
+      JobStatus::Error => transition.error,
+      _ => None,
+    };
+    let mut tx = self.pool.begin().await?;
+
+    let updated = sqlx::query_scalar!(
+      r#"
+        UPDATE jobs
+        SET status = $1, error = $2, updated_at = NOW()
+        WHERE id = $3 AND status = $4
+        RETURNING id as "id: JobId"
+      "#,
+      transition.to.as_str(),
+      error_message,
+      id as _,
+      transition.from.as_str(),
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .inspect_err(|err| error!(job_id = %id, error = %err, "Failed to update job status"))?;
+
+    if updated.is_none() {
+      return Ok(false);
+    }
+    if let Some(log) = transition.log {
+      insert_log(&mut tx, id, &log).await?;
+    }
+    tx.commit().await?;
+
+    Ok(true)
+  }
+
+  async fn add_log(&self, id: JobId, log: NewJobLog) -> Result<JobLog, DomainError> {
+    let mut tx = self.pool.begin().await?;
+    let row = insert_log(&mut tx, id, &log).await?;
+    tx.commit().await?;
+
+    Ok(row)
+  }
+
+  async fn list_logs(&self, owner: &Owner, id: JobId) -> Result<Vec<JobLog>, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+
+    let rows = sqlx::query_as!(
+      JobLog,
+      r#"
+        SELECT job_logs.id, job_logs.job_id as "job_id: JobId",
+          job_logs.type as "job_type: JobType", job_logs.progress as "progress: JobProgress",
+          job_logs.details, job_logs.created_at
+        FROM job_logs
+        JOIN jobs ON jobs.id = job_logs.job_id
+        WHERE job_logs.job_id = $1 AND (jobs.user_id = $2 OR jobs.guest_session_id = $3)
+        ORDER BY job_logs.id
+      "#,
+      id as _,
+      user_id,
+      guest_session_id,
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(job_id = %id, error = %err, "Failed to list job logs"))?;
+
+    Ok(rows)
+  }
+
+  async fn delete(&self, owner: &Owner, id: JobId) -> Result<bool, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+
+    let deleted = sqlx::query_scalar!(
+      r#"
+        DELETE FROM jobs
+        WHERE id = $1 AND (user_id = $2 OR guest_session_id = $3)
+        RETURNING id as "id: JobId"
+      "#,
+      id as _,
+      user_id,
+      guest_session_id,
+    )
+    .fetch_optional(&self.pool)
+    .await
+    .inspect_err(|err| error!(job_id = %id, error = %err, "Failed to delete job"))?;
+
+    Ok(deleted.is_some())
+  }
+}
+
+async fn insert_log(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  id: JobId,
+  log: &NewJobLog,
+) -> Result<JobLog, DomainError> {
+  let row = sqlx::query_as!(
+    JobLog,
+    r#"
+      INSERT INTO job_logs (job_id, type, progress, details)
+      VALUES ($1, $2, $3, $4)
+      RETURNING id, job_id as "job_id: JobId", type as "job_type: JobType",
+        progress as "progress: JobProgress", details, created_at
+    "#,
+    id as _,
+    log.job_type.as_str(),
+    log.progress.as_str(),
+    log.details,
+  )
+  .fetch_one(&mut **tx)
+  .await
+  .inspect_err(|err| error!(job_id = %id, error = %err, "Failed to write job log"))?;
+
+  Ok(row)
+}

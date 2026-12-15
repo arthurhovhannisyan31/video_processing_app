@@ -17,7 +17,7 @@ DomainError  ──────────────────┘
 |--------------------|-------------------|------------------------------------------------------------------|
 | `ErrorBody`        | HTTP contract     | JSON body of error responses                                     |
 | `ApplicationError` | HTTP boundary     | Maps every failure to a status code and response body            |
-| `DomainError`      | Business / data   | Auth feature and user repository errors                          |
+| `DomainError`      | Business / data   | Auth feature, user, job and file repository errors               |
 | `ServerError`      | Infrastructure    | Catch-all for IO, processes, libraries, startup and input errors |
 | `InputError`       | Client input      | Invalid or missing data sent by the client (video feature)       |
 | `StartupError`     | Boot              | Config, `.env`, migrations and session store failures            |
@@ -60,15 +60,18 @@ Notes:
 
 ## `DomainError`
 
-Business and persistence errors of the auth feature. Returned by the `UserRepository` trait and its
-Postgres implementation (`features/auth/repository.rs`), e.g. a unique constraint violation on
-username/email becomes `UserAlreadyExists`.
+Business and persistence errors. Returned by the `UserRepository` trait and its Postgres
+implementation (`features/auth/repository.rs`), e.g. a unique constraint violation on
+username/email becomes `UserAlreadyExists`, and by `JobRepository` (`features/jobs/repository.rs`) and `FileRepository`
+(`features/files/repository.rs`), where a second file of the same kind for a job becomes
+`FileAlreadyExists`.
 
 | Variant              | Maps to                              |
 |----------------------|--------------------------------------|
 | `Forbidden`          | `ApplicationError::Forbidden`        |
 | `InvalidCredentials` | `ApplicationError::Unauthorized`     |
 | `UserAlreadyExists`  | `ApplicationError::Conflict`         |
+| `FileAlreadyExists`  | `ApplicationError::Conflict`         |
 | `UserNotFound(id)`   | `ApplicationError::NotFound`         |
 | `Internal(msg)`      | `ApplicationError::Internal`         |
 | `SqlxError(err)`     | `ApplicationError::Internal`         |
