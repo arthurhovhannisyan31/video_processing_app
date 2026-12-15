@@ -3,17 +3,16 @@
 **/*.rs.bk
 
 # env files
-*.env*
-!.env.template
+**/.env*
+!**/.env.template
 
 # ide
 **/*.idea
 
 # local
-**/*notes
+**/*notes*
 **/*openapi.json
 **/*hints
 configs/.ssh
-**/*temp*
 **/*http-client.env.json
 .claude/memory
