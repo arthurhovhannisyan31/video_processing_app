@@ -50,6 +50,8 @@ pub enum DomainError {
   Internal(String),
   #[error("User already exists")]
   UserAlreadyExists,
+  #[error("Job already has a file of this kind")]
+  FileAlreadyExists,
   #[error("User not found: {0}")]
   UserNotFound(i64),
   #[error("Sqlx error")]
@@ -171,6 +173,9 @@ impl From<DomainError> for ApplicationError {
       DomainError::Internal(msg) => ApplicationError::Internal(msg),
       DomainError::UserAlreadyExists => {
         ApplicationError::Conflict("User already exists".to_string())
+      }
+      DomainError::FileAlreadyExists => {
+        ApplicationError::Conflict("Job already has a file of this kind".to_string())
       }
       DomainError::UserNotFound(id) => {
         ApplicationError::NotFound(format!("User not found: {}", id))

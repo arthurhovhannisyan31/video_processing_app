@@ -1,0 +1,181 @@
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+use tracing::error;
+use uuid::Uuid;
+
+use crate::core::error::DomainError;
+use crate::features::files::constants::FILES_JOB_KIND_CONSTRAINT;
+use crate::features::files::model::{FileId, FileKind, NewStoredFile, StoredFile};
+use crate::features::jobs::model::{JobId, Owner};
+
+#[async_trait]
+pub trait FileRepository: Send + Sync {
+  /// Inserts a reservation (`stored_at` unset) with the owner copied from the job.
+  /// Returns `None` when the job doesn't exist or doesn't belong to `owner`.
+  async fn create(
+    &self,
+    owner: &Owner,
+    file: NewStoredFile,
+  ) -> Result<Option<StoredFile>, DomainError>;
+  /// Confirms a reservation once its object is stored. Returns `false` if the row is gone.
+  async fn mark_stored(&self, id: FileId) -> Result<bool, DomainError>;
+  async fn find_for_job(
+    &self,
+    owner: &Owner,
+    job_id: JobId,
+  ) -> Result<Vec<StoredFile>, DomainError>;
+  /// Removes a row, for example a reservation whose upload failed
+  async fn delete(&self, id: FileId) -> Result<bool, DomainError>;
+}
+
+struct FileRow {
+  id: FileId,
+  user_id: Option<Uuid>,
+  guest_session_id: Option<Uuid>,
+  job_id: JobId,
+  kind: FileKind,
+  name: String,
+  size_bytes: i64,
+  mime_type: String,
+  meta: serde_json::Value,
+  path: String,
+  stored_at: Option<DateTime<Utc>>,
+  deleted_at: Option<DateTime<Utc>>,
+  created_at: DateTime<Utc>,
+}
+
+impl TryFrom<FileRow> for StoredFile {
+  type Error = DomainError;
+
+  fn try_from(row: FileRow) -> Result<Self, Self::Error> {
+    Ok(StoredFile {
+      id: row.id,
+      owner: Owner::from_columns(row.user_id, row.guest_session_id)?,
+      job_id: row.job_id,
+      kind: row.kind,
+      name: row.name,
+      size_bytes: row.size_bytes,
+      mime_type: row.mime_type,
+      meta: row.meta,
+      path: row.path,
+      stored_at: row.stored_at,
+      deleted_at: row.deleted_at,
+      created_at: row.created_at,
+    })
+  }
+}
+
+#[derive(Clone)]
+pub struct PostgresFileRepository {
+  pool: PgPool,
+}
+
+impl PostgresFileRepository {
+  pub fn new(pool: PgPool) -> Self {
+    Self { pool }
+  }
+}
+
+#[async_trait]
+impl FileRepository for PostgresFileRepository {
+  async fn create(
+    &self,
+    owner: &Owner,
+    file: NewStoredFile,
+  ) -> Result<Option<StoredFile>, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+
+    let row = sqlx::query_as!(
+      FileRow,
+      r#"
+        INSERT INTO files (user_id, guest_session_id, job_id, kind, name, size_bytes, mime_type,
+          meta, path)
+        SELECT jobs.user_id, jobs.guest_session_id, jobs.id, $1, $2, $3, $4, $5, $6
+        FROM jobs
+        WHERE jobs.id = $7 AND (jobs.user_id = $8 OR jobs.guest_session_id = $9)
+        RETURNING id as "id: FileId", user_id, guest_session_id, job_id as "job_id: JobId",
+          kind as "kind: FileKind", name, size_bytes, mime_type, meta, path, stored_at,
+          deleted_at, created_at
+      "#,
+      file.kind.as_str(),
+      file.name,
+      file.size_bytes,
+      file.mime_type,
+      file.meta,
+      file.path,
+      file.job_id as _,
+      user_id,
+      guest_session_id,
+    )
+    .fetch_optional(&self.pool)
+    .await
+    .map_err(|err| {
+      let constraint = err.as_database_error().and_then(|db| db.constraint());
+      if constraint == Some(FILES_JOB_KIND_CONSTRAINT) {
+        return DomainError::FileAlreadyExists;
+      }
+      error!(job_id = %file.job_id, error = %err, "Failed to create file");
+      DomainError::SqlxError(err)
+    })?;
+
+    row.map(StoredFile::try_from).transpose()
+  }
+
+  async fn mark_stored(&self, id: FileId) -> Result<bool, DomainError> {
+    let updated = sqlx::query_scalar!(
+      r#"
+        UPDATE files
+        SET stored_at = NOW()
+        WHERE id = $1 AND stored_at IS NULL AND deleted_at IS NULL
+        RETURNING id as "id: FileId"
+      "#,
+      id as _,
+    )
+    .fetch_optional(&self.pool)
+    .await
+    .inspect_err(|err| error!(file_id = %id, error = %err, "Failed to confirm stored file"))?;
+
+    Ok(updated.is_some())
+  }
+
+  async fn find_for_job(
+    &self,
+    owner: &Owner,
+    job_id: JobId,
+  ) -> Result<Vec<StoredFile>, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+
+    let rows = sqlx::query_as!(
+      FileRow,
+      r#"
+        SELECT id as "id: FileId", user_id, guest_session_id, job_id as "job_id: JobId",
+          kind as "kind: FileKind", name, size_bytes, mime_type, meta, path, stored_at,
+          deleted_at, created_at
+        FROM files
+        WHERE job_id = $1 AND (user_id = $2 OR guest_session_id = $3)
+        ORDER BY kind DESC
+      "#,
+      job_id as _,
+      user_id,
+      guest_session_id,
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(job_id = %job_id, error = %err, "Failed to find job files"))?;
+
+    rows.into_iter().map(StoredFile::try_from).collect()
+  }
+
+  async fn delete(&self, id: FileId) -> Result<bool, DomainError> {
+    let deleted = sqlx::query_scalar!(
+      r#"DELETE FROM files WHERE id = $1 RETURNING id as "id: FileId""#,
+      id as _,
+    )
+    .fetch_optional(&self.pool)
+    .await
+    .inspect_err(|err| error!(file_id = %id, error = %err, "Failed to delete file"))?;
+
+    Ok(deleted.is_some())
+  }
+}

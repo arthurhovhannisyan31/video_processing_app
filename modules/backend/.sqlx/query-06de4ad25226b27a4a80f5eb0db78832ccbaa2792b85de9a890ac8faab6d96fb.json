@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE files\n        SET stored_at = NOW()\n        WHERE id = $1 AND stored_at IS NULL AND deleted_at IS NULL\n        RETURNING id as \"id: FileId\"\n      ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: FileId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "files",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "06de4ad25226b27a4a80f5eb0db78832ccbaa2792b85de9a890ac8faab6d96fb"
+}

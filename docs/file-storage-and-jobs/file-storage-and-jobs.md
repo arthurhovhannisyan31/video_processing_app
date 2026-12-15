@@ -190,7 +190,7 @@ Workers take jobs in queue order, with no priority for users.
 |---|---|
 | `id` | uuid, primary key |
 | `user_id` | uuid, references users; null for guest jobs |
-| `guest_session_id` | text, the guest's session id; null for user jobs |
+| `guest_session_id` | uuid, the guest's session id; null for user jobs |
 | `status` | see status flow |
 | `file_name` | original upload name; null until the upload is read |
 | `options` | jsonb, the processing options; null before processing |
