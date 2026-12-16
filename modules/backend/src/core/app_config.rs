@@ -13,8 +13,8 @@ use crate::features::auth::constants::{
   PASSWORD_RESET_TTL_MIN, SMTP_DEV_FROM, SMTP_DEV_HOST, SMTP_DEV_PORT,
 };
 use crate::features::video::constants::{
-  VIDEO_INSPECT_TIMEOUT, VIDEO_MAX_BODY_SIZE, VIDEO_MAX_CONCURRENT_JOBS, VIDEO_PROCESS_TIMEOUT,
-  VIDEO_RATE_LIMIT_PERIOD, VIDEO_RATE_LIMIT_SIZE,
+  GUEST_RETENTION_HOURS, VIDEO_INSPECT_TIMEOUT, VIDEO_MAX_BODY_SIZE, VIDEO_MAX_CONCURRENT_JOBS,
+  VIDEO_PROCESS_TIMEOUT, VIDEO_RATE_LIMIT_PERIOD, VIDEO_RATE_LIMIT_SIZE,
 };
 
 #[derive(Clone, Debug, Deserialize)]
@@ -31,6 +31,7 @@ pub struct AppConfig {
   pub smtp: SmtpConfig,
   pub frontend_url: String,
   pub password_reset_ttl: Duration,
+  pub guest_retention: Duration,
 }
 
 impl AppConfig {
@@ -85,6 +86,19 @@ impl AppConfig {
     let password_reset_ttl = env::var("BACKEND_PASSWORD_RESET_TTL_MIN")
       .unwrap_or(PASSWORD_RESET_TTL_MIN.to_string())
       .parse::<u64>()?;
+    let guest_retention_hours = env::var("BACKEND_GUEST_RETENTION_HOURS")
+      .unwrap_or(GUEST_RETENTION_HOURS.to_string())
+      .parse::<u64>()
+      .map_err(|e| {
+        StartupError::VarError(format!(
+          "Invalid BACKEND_GUEST_RETENTION_HOURS variable: {e}"
+        ))
+      })?;
+    if guest_retention_hours == 0 {
+      Err(StartupError::VarError(
+        "BACKEND_GUEST_RETENTION_HOURS must be > 0".to_string(),
+      ))?;
+    }
 
     Ok(Self {
       socket_addr,
@@ -99,6 +113,7 @@ impl AppConfig {
       video,
       frontend_url,
       password_reset_ttl: Duration::from_secs(password_reset_ttl * 60),
+      guest_retention: Duration::from_secs(guest_retention_hours * 3600),
     })
   }
 }

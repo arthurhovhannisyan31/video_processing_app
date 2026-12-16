@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use axum::extract::ws::WebSocket;
 use axum::extract::{DefaultBodyLimit, Multipart, State, WebSocketUpgrade};
+use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::{any, post};
 use axum::{Json, Router};
@@ -10,13 +11,13 @@ use serde_json::json;
 use tower_governor::GovernorLayer;
 use tower_governor::key_extractor::SmartIpKeyExtractor;
 use tracing::error;
-use uuid::Uuid;
 
 use crate::core::app_config::AppConfig;
 use crate::core::app_state::AppState;
 use crate::core::error::{ApplicationError, ErrorBody, ServerError};
 use crate::core::governor::build_rate_limiter_config;
-use crate::core::session::SessionId;
+use crate::features::auth::owner::resolve_owner;
+use crate::features::jobs::model::Owner;
 use crate::features::video::inspect::dto::VideoInspectionResponse;
 use crate::features::video::model::VideoStateProgress;
 use crate::features::video::process::configs::mime_type;
@@ -47,6 +48,9 @@ pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerE
     router = router.layer(GovernorLayer::new(governor_conf));
   }
 
+  // Added after the rate limiter so that it runs first: an invalid token gets 401, not 429
+  router = router.layer(from_fn_with_state(app_state.clone(), resolve_owner));
+
   router = router.layer(DefaultBodyLimit::max(
     app_state.app_config.video.max_body_size,
   ));
@@ -57,6 +61,13 @@ pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerE
 #[utoipa::path(
   post,
   path = routes::VIDEO_INSPECT,
+  description = "Inspects an uploaded video. Open to signed-in users and guests.",
+  security(
+    ("bearer_auth" = []),
+    ("access_token_cookie" = []),
+    ("guest_session" = []),
+    ()
+  ),
   request_body(
       content = InspectVideoPayload,
       content_type = "multipart/form-data"
@@ -64,6 +75,8 @@ pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerE
   responses(
     (status = OK, description = "Media metadata", body = VideoInspectionResponse),
     (status = BAD_REQUEST, description = "Invalid form data or unsupported file", body = ErrorBody),
+    (status = UNAUTHORIZED, description = "JWT is invalid, expired or issued before the last password change"),
+    (status = FORBIDDEN, description = "Cookie-authenticated request from a missing or disallowed Origin"),
     (status = PAYLOAD_TOO_LARGE, description = "Request body exceeds the configured size limit"),
     (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded (production only)"),
     (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = ErrorBody)
@@ -72,12 +85,12 @@ pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerE
 pub async fn inspect_video(
   State(app_config): State<Arc<AppConfig>>,
   State(video_state): State<Arc<VideoState>>,
-  SessionId(session_id): SessionId,
+  owner: Owner,
   media_data: Multipart,
 ) -> Result<impl IntoResponse, ApplicationError> {
   let media_meta_data = video_state
     .video_service
-    .inspect(media_data, session_id, app_config.video.inspect_timeout)
+    .inspect(media_data, &owner, app_config.video.inspect_timeout)
     .await?;
 
   Ok(Json(json!(VideoInspectionResponse::from(media_meta_data))))
@@ -86,6 +99,13 @@ pub async fn inspect_video(
 #[utoipa::path(
   post,
   path = routes::VIDEO_JOBS,
+  description = "Processes an uploaded video. Open to signed-in users and guests.",
+  security(
+    ("bearer_auth" = []),
+    ("access_token_cookie" = []),
+    ("guest_session" = []),
+    ()
+  ),
   request_body(
       content = ProcessVideoPayload,
       content_type = "multipart/form-data"
@@ -93,7 +113,7 @@ pub async fn inspect_video(
   responses(
     (
       status = OK,
-      description = "Processed video file. Progress is pushed to the session's WebSocket.",
+      description = "Processed video file. Progress is pushed to the owner's WebSocket.",
       content(
         (inline(ProcessedVideoFile) = mime_type::MP4),
         (inline(ProcessedVideoFile) = mime_type::MKV),
@@ -103,6 +123,8 @@ pub async fn inspect_video(
       headers(("Content-Disposition" = String, description = "attachment; filename=\"<name>\""))
     ),
     (status = BAD_REQUEST, description = "Invalid form data or unsupported argument", body = ErrorBody),
+    (status = UNAUTHORIZED, description = "JWT is invalid, expired or issued before the last password change"),
+    (status = FORBIDDEN, description = "Cookie-authenticated request from a missing or disallowed Origin"),
     (status = PAYLOAD_TOO_LARGE, description = "Request body exceeds the configured size limit"),
     (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded (production only)"),
     (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = ErrorBody)
@@ -111,13 +133,13 @@ pub async fn inspect_video(
 pub async fn process_video(
   State(app_config): State<Arc<AppConfig>>,
   State(video_state): State<Arc<VideoState>>,
-  SessionId(session_id): SessionId,
+  owner: Owner,
   media_data: Multipart,
 ) -> Result<impl IntoResponse, ApplicationError> {
   Ok(
     video_state
       .video_service
-      .process(media_data, session_id, &app_config.video)
+      .process(media_data, &owner, &app_config.video)
       .await?,
   )
 }
@@ -125,7 +147,14 @@ pub async fn process_video(
 #[utoipa::path(
   get,
   path = routes::VIDEO_WEB_SOCKET,
-  description = "Job progress for the current session. Server sends `VideoStateProgress` JSON messages.",
+  description = "Job progress for the current owner (signed-in user or guest). Server sends \
+`VideoStateProgress` JSON messages.",
+  security(
+    ("bearer_auth" = []),
+    ("access_token_cookie" = []),
+    ("guest_session" = []),
+    ()
+  ),
   responses(
     (
       status = 101,
@@ -135,23 +164,23 @@ pub async fn process_video(
           ("Upgrade" = String, description = "websocket"),
           ("Connection" = String, description = "Upgrade")
       )
-    )
+    ),
+    (status = UNAUTHORIZED, description = "JWT is invalid, expired or issued before the last password change"),
+    (status = FORBIDDEN, description = "Cookie-authenticated request from a missing or disallowed Origin")
   )
 )]
 pub async fn websocket_handler(
   State(video_state): State<Arc<VideoState>>,
-  SessionId(session_id): SessionId,
+  owner: Owner,
   ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
+  let failed_owner = owner.clone();
   ws.on_failed_upgrade(move |err| {
-    error!(session_id = %session_id, error = %err, "Error upgrading websocket for user");
+    error!(owner = %failed_owner, error = %err, "Error upgrading websocket");
   })
-  .on_upgrade(move |socket| handle_socket(socket, session_id, video_state))
+  .on_upgrade(move |socket| handle_socket(socket, owner, video_state))
 }
 
-async fn handle_socket(socket: WebSocket, session_id: Uuid, video_state: Arc<VideoState>) {
-  let _ = video_state
-    .video_service
-    .handle_socket(socket, session_id)
-    .await;
+async fn handle_socket(socket: WebSocket, owner: Owner, video_state: Arc<VideoState>) {
+  video_state.video_service.handle_socket(socket, owner).await;
 }

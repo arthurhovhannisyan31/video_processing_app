@@ -56,16 +56,19 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
 - Errors: `DomainError` / `ServerError` convert into `ApplicationError`, which is the only `IntoResponse` mapping to
   HTTP
   status + `ErrorBody { message }` (`src/core/error.rs`). Handlers return `Result<_, ApplicationError>`.
-- Auth: login returns a JWT; `features/auth/middleware.rs` validates `Authorization: Bearer` tokens and rejects tokens
-  issued before `password_changed_at`. Password reset emails go via SMTP (`core/email.rs`; falls back to Mailpit at
+- Auth: login returns a JWT; `features/auth/middleware.rs` finds the JWT (`Authorization: Bearer`, else
+  `access_token` cookie) and rejects tokens issued before `password_changed_at`. Password reset emails go via SMTP (`core/email.rs`; falls back to Mailpit at
   `mailpit:1025` when `BACKEND_SMTP_HOST` is empty — set `localhost` when running outside Docker).
 - Video flow (`features/video/service.rs`): uploads are written to a `TempDir`, `ffprobe`/`ffmpeg` run as child
   processes with timeouts. `/video/inspect` caches metadata in an in-memory `mini_moka` cache keyed by
-  hash (file name + session id); `/video/jobs` reuses that cache for the duration used in progress reporting (runs
-  `ffprobe` itself on a miss), streams the processed file back, and pushes progress to the session's WebSocket
+  hash (file name + owner); `/video/jobs` reuses that cache for the duration used in progress reporting (runs
+  `ffprobe` itself on a miss), streams the processed file back, and pushes progress to the owner's WebSocket
   (`/video/ws`) via an
-  `mpsc` channel stored in `connections_map`. The session id is what links inspect, job and WebSocket.
-- The Bearer-token middleware is not applied to any route yet; video routes are scoped by session cookie only.
+  `mpsc` channel stored in `connections_map`. The `Owner` is what links inspect, job and WebSocket.
+- Video routes (incl. WebSocket) go through `features/auth/owner.rs::resolve_owner`, which puts an `Owner` in request
+  extensions (handlers take `owner: Owner`): user from a JWT (Bearer header, else `access_token` cookie; invalid → 401,
+  never guest) or guest from the session cookie. Cookie-authenticated POST/PUT/PATCH/DELETE and WebSocket requests need
+  an `Origin` from `BACKEND_CORS_ORIGINS` (else 403). Never log the session id; log the owner (`Display`).
 - Rate limiting (`tower_governor`, auth + video routes) is only applied when `IS_PRODUCTION=true`.
 - Style: 2-space indent, max width 100, imports grouped std/external/crate (`.rustfmt.toml`). Unwrap/expect/panic are
   allowed only in tests.

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use axum::Router;
+use axum::http::header;
 use axum_test::TestServer;
 use cookie::CookieJar;
 use parking_lot::Mutex;
@@ -10,18 +11,20 @@ use video_processing_server::core::app_config::AppConfig;
 use video_processing_server::core::app_state::AppState;
 use video_processing_server::core::email::MockEmailSender;
 use video_processing_server::core::error::ServerError;
-use video_processing_server::core::jwt::JwtService;
+use video_processing_server::core::jwt::{Claims, JwtService};
 use video_processing_server::core::session::build_session_store;
 use video_processing_server::features::auth::dto::{AuthRequest, AuthResponse};
 use video_processing_server::features::auth::repository::PostgresUserRepository;
 use video_processing_server::features::auth::service::{AuthService, PasswordResetConfig};
 use video_processing_server::features::auth::state::AuthState;
+use video_processing_server::features::jobs::model::Owner;
 use video_processing_server::features::system::state::SystemState;
 use video_processing_server::features::video::service::VideoService;
 use video_processing_server::features::video::state::VideoState;
 use video_processing_server::router::{build_router, routes};
 
 use super::constants::MOCK_SESSION_ID;
+use super::repositories::{FIRST_EMAIL, user};
 
 #[cfg(test)]
 #[allow(dead_code)]
@@ -43,7 +46,7 @@ pub async fn setup_router_with_email(
   pool: PgPool,
 ) -> Result<(Router, MockEmailSender), ServerError> {
   let app_config = AppConfig::from_env()?;
-  let session_store = build_session_store(pool.clone(), app_config.is_production).await?;
+  let session_store = build_session_store(pool.clone(), &app_config).await?;
 
   let email_sender = MockEmailSender::default();
   let jwt_service = JwtService::new(app_config.jwt_secret.clone())?;
@@ -108,4 +111,85 @@ pub fn get_session_cookie_jar() -> CookieJar {
   jar.add(("session", MOCK_SESSION_ID));
 
   jar
+}
+
+/// First origin of `BACKEND_CORS_ORIGINS`; cookie requests that change state must send it
+#[cfg(test)]
+#[allow(dead_code)]
+pub fn allowed_origin() -> String {
+  AppConfig::from_env()
+    .unwrap()
+    .cors_origins
+    .first()
+    .expect("BACKEND_CORS_ORIGINS has at least one origin")
+    .clone()
+}
+
+/// A browser-like guest: keeps the session cookie between requests and sends an allowed Origin
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_guest_server(pool: PgPool) -> Result<TestServer, ServerError> {
+  let mut server = TestServer::builder()
+    .save_cookies()
+    .http_transport()
+    .build(setup_router(pool).await?);
+  server.add_header(header::ORIGIN, allowed_origin());
+
+  Ok(server)
+}
+
+/// A signed-in client sending `Authorization: Bearer`. Needs the `create_user` fixture.
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_user_server(pool: PgPool) -> Result<TestServer, ServerError> {
+  let mut server = TestServer::builder()
+    .http_transport()
+    .build(setup_router(pool).await?);
+  let token = get_authorization_token(&server).await;
+  server.add_header(header::AUTHORIZATION, token);
+
+  Ok(server)
+}
+
+/// A guest and a signed-in server, for tests that must pass for both owner kinds.
+/// Needs the `create_user` fixture.
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_owner_servers(
+  pool: PgPool,
+) -> Result<Vec<(&'static str, TestServer)>, ServerError> {
+  Ok(vec![
+    ("guest", setup_guest_server(pool.clone()).await?),
+    ("user", setup_user_server(pool).await?),
+  ])
+}
+
+/// A JWT for the `create_user` user, signed with `secret` and with the given `iat` / `exp`
+/// (unix seconds)
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn build_token(pool: &PgPool, secret: &str, iat: i64, exp: i64) -> String {
+  let Owner::User(user_id) = user(pool, FIRST_EMAIL).await else {
+    unreachable!("users are never guests")
+  };
+  let claims = Claims {
+    user_id,
+    username: "testtest".to_string(),
+    iat: iat as usize,
+    exp: exp as usize,
+  };
+
+  jsonwebtoken::encode(
+    &jsonwebtoken::Header::default(),
+    &claims,
+    &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()).unwrap(),
+  )
+  .unwrap()
+}
+
+/// The configured JWT secret, to sign tokens the server accepts
+#[cfg(test)]
+#[allow(dead_code)]
+pub fn jwt_secret() -> String {
+  AppConfig::from_env().unwrap().jwt_secret
 }

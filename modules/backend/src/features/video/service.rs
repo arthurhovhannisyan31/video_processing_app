@@ -14,11 +14,11 @@ use tempfile::TempDir;
 use tokio::io;
 use tokio::sync::{Semaphore, mpsc};
 use tracing::{error, warn};
-use uuid::Uuid;
 
 use crate::core::app_config::VideoConfig;
 use crate::core::error::ServerError;
 use crate::core::hash::calculate_hash;
+use crate::features::jobs::model::Owner;
 use crate::features::video::cache::{MediaDataCache, build_media_data_cache};
 use crate::features::video::constants::VIDEO_MAX_CONCURRENT_JOBS;
 use crate::features::video::helpers::{build_output_meta, get_file_duration};
@@ -27,7 +27,7 @@ use crate::features::video::process::configs::OUTPUT_PATH_SUFFIX;
 use crate::features::video::process::helpers::get_args;
 use crate::features::video::{inspect, process};
 
-pub type VideoWsConnectionsMap = RwLock<HashMap<Uuid, mpsc::Sender<VideoStateProgress>>>;
+pub type VideoWsConnectionsMap = RwLock<HashMap<Owner, mpsc::Sender<VideoStateProgress>>>;
 
 pub struct VideoService {
   pub connections_map: VideoWsConnectionsMap,
@@ -54,7 +54,7 @@ impl VideoService {
   pub async fn inspect(
     &self,
     media_data: Multipart,
-    session_id: Uuid,
+    owner: &Owner,
     video_inspect_timeout: Duration,
   ) -> Result<MediaMetadata, ServerError> {
     let temp_dir = TempDir::new().map_err(|err| {
@@ -69,7 +69,7 @@ impl VideoService {
       inspect::ffprobe_runner::inspect_file(&inspect_meta.local_path, video_inspect_timeout)
         .await?;
     let media_meta_data = inspect::ffprobe_mapper::map_media_meta(inspection_raw_data)?;
-    let file_hash = calculate_hash(&format!("{}{}", inspect_meta.file_name, session_id));
+    let file_hash = calculate_hash(&(&inspect_meta.file_name, owner));
     self
       .media_data_cache
       .insert(file_hash, media_meta_data.clone());
@@ -80,7 +80,7 @@ impl VideoService {
   pub async fn process(
     &self,
     media_data: Multipart,
-    session_id: Uuid,
+    owner: &Owner,
     video_config: &VideoConfig,
   ) -> Result<Response<Body>, ServerError> {
     let temp_dir = TempDir::new().map_err(|err| {
@@ -102,7 +102,7 @@ impl VideoService {
     )?;
     let duration = get_file_duration(
       &process_meta.file_name,
-      session_id,
+      owner,
       &process_meta.local_path,
       &self.media_data_cache,
       video_config.inspect_timeout,
@@ -118,7 +118,7 @@ impl VideoService {
       ffmpeg_args,
       &process_meta.file_name,
       &self.connections_map,
-      session_id,
+      owner,
       duration,
       video_config.process_timeout,
     )
@@ -128,20 +128,20 @@ impl VideoService {
     process::build_response::build_response(&output_meta, &process_meta.format.mime_type).await
   }
 
-  pub async fn handle_socket(&self, socket: WebSocket, session_id: Uuid) {
+  pub async fn handle_socket(&self, socket: WebSocket, owner: Owner) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<VideoStateProgress>(10);
 
     let mut has_conflict = false;
     {
       let mut connections_map = self.connections_map.write();
-      match connections_map.entry(session_id) {
+      match connections_map.entry(owner.clone()) {
         Entry::Vacant(v) => {
           v.insert(tx);
         }
         Entry::Occupied(_o) => {
           has_conflict = true;
-          warn!(user_id = %session_id, "Conflicting key for video WS connections map");
+          warn!(owner = %owner, "Conflicting key for video WS connections map");
         }
       }
     }
@@ -167,13 +167,13 @@ impl VideoService {
             let message = match serde_json::to_string(&msg) {
               Ok(text) => Message::from(text),
               Err(err) => {
-                error!(user_id = %session_id, error = %err, "Failed to serialize progress message");
+                error!(owner = %owner, error = %err, "Failed to serialize progress message");
                 continue;
               }
             };
 
             if let Err(err) = sink.send(message).await {
-              error!(user_id = %session_id, error = %err, "Failed to send message to user");
+              error!(owner = %owner, error = %err, "Failed to send message to user");
 
               break; // Disconnect if the socket is broken
             }
@@ -187,7 +187,7 @@ impl VideoService {
             Some(Ok(_msg)) => {}
             // Connection reset without closing handshake
             Some(Err(err)) => {
-              warn!(user_id = %session_id, err = %err, "Error receiving message from user");
+              warn!(owner = %owner, err = %err, "Error receiving message from user");
 
               if let Err(err) = send_close_message(&mut sink, close_code::ERROR, "Error occurred: Closing channel").await {
                 error!(error = %err, "Failed sending ws close message");
@@ -197,7 +197,7 @@ impl VideoService {
             }
             // Connection closed
             None => {
-              warn!(user_id = %session_id, "WebSocket connection has been closed by user");
+              warn!(owner = %owner, "WebSocket connection has been closed by user");
               break;
             }
           }
@@ -206,7 +206,7 @@ impl VideoService {
     }
 
     let mut connections_map = self.connections_map.write();
-    connections_map.remove(&session_id);
+    connections_map.remove(&owner);
   }
 }
 async fn send_close_message(

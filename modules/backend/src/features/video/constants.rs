@@ -10,3 +10,5 @@ pub const VIDEO_MIN_PROGRESS_VALUE: f64 = 0.0;
 pub const VIDEO_MAX_PROGRESS_VALUE: f64 = 1.0;
 pub static FILE_EXTENSIONS_WHITE_LIST: &[&str] = &["mp4"];
 pub const UPLOAD_WRITE_BUFFER_SIZE: usize = 1024 * 1024;
+// Guest sessions and their files are kept for this many hours after the last use
+pub const GUEST_RETENTION_HOURS: u64 = 24;

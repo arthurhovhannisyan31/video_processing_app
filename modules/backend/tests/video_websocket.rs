@@ -4,12 +4,13 @@ use common::utils;
 #[cfg(test)]
 mod test_video_websocket {
   use axum::body::Bytes;
+  use axum::http::header;
   use axum_test::{TestServer, WsMessage};
   use sqlx::PgPool;
   use video_processing_server::core::error::ApplicationError;
   use video_processing_server::router::routes;
 
-  use crate::utils::{get_session_cookie_jar, setup_router, with_base_route};
+  use crate::utils::{allowed_origin, get_session_cookie_jar, setup_router, with_base_route};
 
   #[sqlx::test()]
   async fn test_ping_pong(pool: PgPool) -> Result<(), ApplicationError> {
@@ -19,6 +20,7 @@ mod test_video_websocket {
     let mut client = server
       .get_websocket(&with_base_route(routes::VIDEO_WEB_SOCKET))
       .add_cookies(get_session_cookie_jar())
+      .add_header(header::ORIGIN, allowed_origin())
       .await
       .into_websocket()
       .await;
@@ -39,11 +41,13 @@ mod test_video_websocket {
     let _client_1 = server
       .get_websocket(&with_base_route(routes::VIDEO_WEB_SOCKET))
       .add_cookies(cookie.clone())
+      .add_header(header::ORIGIN, allowed_origin())
       .await;
 
     let mut client_2 = server
       .get_websocket(&with_base_route(routes::VIDEO_WEB_SOCKET))
       .add_cookies(cookie.clone())
+      .add_header(header::ORIGIN, allowed_origin())
       .await
       .into_websocket()
       .await;
@@ -63,6 +67,7 @@ mod test_video_websocket {
     let connection = server
       .get_websocket(&with_base_route(routes::VIDEO_WEB_SOCKET))
       .add_cookies(cookie.clone())
+      .add_header(header::ORIGIN, allowed_origin())
       .await;
     connection.assert_status_switching_protocols();
 
@@ -72,6 +77,7 @@ mod test_video_websocket {
     let new_connection = server
       .get_websocket(&with_base_route(routes::VIDEO_WEB_SOCKET))
       .add_cookies(cookie.clone())
+      .add_header(header::ORIGIN, allowed_origin())
       .await;
     new_connection.assert_status_switching_protocols();
 

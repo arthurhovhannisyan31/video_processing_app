@@ -28,7 +28,7 @@ src/
 ├── core/                     # cross-cutting concerns: config, app state, db pool, sessions, JWT, email, CORS,
 │                             # rate limiter config, logging, OpenAPI spec, error types
 ├── features/
-│   ├── auth/                 # register/login, password forgot/reset, user model & repository, JWT middleware
+│   ├── auth/                 # register/login, password forgot/reset, user model & repository, JWT + owner middleware
 │   ├── system/               # health, readiness, openapi endpoints
 │   └── video/                # video feature
 │       ├── inspect/          # ffprobe integration: read upload, run ffprobe, map output
@@ -70,10 +70,23 @@ All routes are nested under `/api`.
 
 Notes:
 
-- Video routes are tied to the **session cookie**, not to a JWT: the session id links an inspection, a processing job
-  and the WebSocket that receives its progress. Only one WebSocket per session is allowed. The Bearer-token middleware
-  in `features/auth/middleware.rs` exists but is not applied to any route yet.
-- `/video/jobs` reuses cached inspection metadata (keyed by file name + session id) to compute progress, and runs
+- Video routes accept **signed-in users and guests**. `features/auth/owner.rs` resolves every video request, including
+  the WebSocket, to one `Owner`:
+  - a JWT in `Authorization: Bearer`, or else in the `access_token` cookie, makes it a user. The header wins if both
+    are sent.
+  - a JWT that is present but malformed, expired, wrongly signed or issued before the last password change returns
+    `401`. An `Authorization` header that isn't `Bearer <token>` is also `401`. It never falls back to guest.
+  - without a JWT the request is a guest, identified by the `session` cookie (`axum_session`, stored in Postgres). A
+    first request without a session gets one. The cookie is HttpOnly, SameSite=Lax, Secure in production, scoped to
+    `/api`, and lives `BACKEND_GUEST_RETENTION_HOURS`, renewed on every request.
+  - requests authenticated by a cookie (`access_token` or `session`) must send an `Origin` from
+    `BACKEND_CORS_ORIGINS` when they are `POST`/`PUT`/`PATCH`/`DELETE` or open a WebSocket, otherwise `403`. Bearer
+    requests are exempt.
+  - the backend only reads `access_token`; setting it is the frontend's job. Auth and system routes stay public.
+  - the session id never appears in logs: logs carry the owner (`guest`, or `user <id>`).
+- The owner links an inspection, a processing job and the WebSocket that receives its progress. Only one WebSocket
+  per owner is allowed.
+- `/video/jobs` reuses cached inspection metadata (keyed by file name + owner) to compute progress, and runs
   `ffprobe` itself on a cache miss.
 - Supported input: `.mp4` files. `/video/jobs` takes the multipart fields `video`, `operation` (`compress`), `codec`,
   `preset`, `quality` and `format`; `preset` and `quality` depend on the codec, so they must come after `codec`.
@@ -107,7 +120,8 @@ Key variables:
 | `DATABASE_URL`                                                          | Postgres connection string                                              |
 | `BACKEND_DB_MAX_CONNECTIONS`                                            | DB pool size (default 10)                                               |
 | `BACKEND_JWT_SECRET`                                                    | JWT signing secret                                                      |
-| `BACKEND_CORS_ORIGINS`                                                  | comma-separated list of allowed origins                                 |
+| `BACKEND_CORS_ORIGINS`                                                  | allowed origins, comma-separated (CORS and Origin check)                |
+| `BACKEND_GUEST_RETENTION_HOURS`                                         | guest session cookie lifetime in hours, renewed on use (default 24)     |
 | `BACKEND_VIDEO_MAX_BODY_SIZE`                                           | max multipart upload size in bytes (default 100 MB)                     |
 | `BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC` / `BACKEND_VIDEO_RATE_LIMIT_SIZE` | video rate limiter period/burst, production only (default 60 / 100)     |
 | `BACKEND_VIDEO_INSPECT_TIMEOUT` / `BACKEND_VIDEO_PROCESS_TIMEOUT`       | `ffprobe`/`ffmpeg` timeouts in seconds (default 20 / 300)               |

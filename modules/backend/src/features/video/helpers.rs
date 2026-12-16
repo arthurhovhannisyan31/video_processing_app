@@ -9,10 +9,10 @@ use serde::{Deserialize, Deserializer};
 use tokio::fs::File;
 use tokio::io;
 use tokio::io::{AsyncWriteExt, BufWriter};
-use uuid::Uuid;
 
 use crate::core::error::{InputError, ServerError};
 use crate::core::hash::calculate_hash;
+use crate::features::jobs::model::Owner;
 use crate::features::video::cache::MediaDataCache;
 use crate::features::video::constants::{FILE_EXTENSIONS_WHITE_LIST, UPLOAD_WRITE_BUFFER_SIZE};
 use crate::features::video::inspect;
@@ -149,12 +149,12 @@ pub async fn read_form_data_to_file(
 
 pub async fn get_file_duration(
   file_name: &str,
-  session_id: Uuid,
+  owner: &Owner,
   local_path: &str,
   media_data_cache: &MediaDataCache,
   video_inspect_timeout: Duration,
 ) -> Result<f64, ServerError> {
-  let file_hash = calculate_hash(&format!("{}{}", file_name, session_id));
+  let file_hash = calculate_hash(&(file_name, owner));
 
   let duration = match media_data_cache.get(&file_hash) {
     Some(meta) => meta.duration_seconds,

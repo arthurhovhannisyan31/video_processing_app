@@ -5,9 +5,9 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use tracing::warn;
-use uuid::Uuid;
 
 use crate::core::error::ServerError;
+use crate::features::jobs::model::Owner;
 use crate::features::video::constants::{VIDEO_MAX_PROGRESS_VALUE, VIDEO_MIN_PROGRESS_VALUE};
 use crate::features::video::model::VideoStateProgress;
 use crate::features::video::service::VideoWsConnectionsMap;
@@ -16,7 +16,7 @@ pub async fn process_file(
   args: Vec<String>,
   file_name: &str,
   connections_map: &VideoWsConnectionsMap,
-  session_id: Uuid,
+  owner: &Owner,
   duration_seconds: f64,
   process_timeout: Duration,
 ) -> Result<(), ServerError> {
@@ -74,7 +74,7 @@ pub async fn process_file(
                 }
 
                 if let Some(message) = message {
-                  let tx = connections_map.read().get(&session_id).cloned();
+                  let tx = connections_map.read().get(owner).cloned();
                   if let Some(tx) = tx && let Err(err) = tx.try_send(message) {
                     warn!("Error while sending message to video state stream: {err}");
                   }
