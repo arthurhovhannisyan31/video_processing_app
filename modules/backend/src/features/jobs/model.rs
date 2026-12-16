@@ -27,6 +27,16 @@ pub enum Owner {
   Guest(SessionId),
 }
 
+/// Safe to log: shows the user id for users and only the kind for guests, never the session id
+impl Display for Owner {
+  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Owner::User(user_id) => write!(f, "user {user_id}"),
+      Owner::Guest(_) => f.write_str("guest"),
+    }
+  }
+}
+
 impl Owner {
   /// Values for the `user_id` and `guest_session_id` columns; exactly one is set
   pub fn columns(&self) -> (Option<Uuid>, Option<Uuid>) {

@@ -38,10 +38,12 @@ It's a monorepo with a Rust API server and a Next.js web client:
 1. The browser sends requests to `api.videoprocessing.app`. nginx terminates TLS (Let's Encrypt certificates renewed by
    certbot), serves HTTP/2 and proxies `/api/*` to the Rust server.
 2. `POST /api/video/inspect` writes the upload to a per-request temp dir, runs `ffprobe` and caches the metadata in
-   memory (`mini-moka`), keyed by file name and session.
-3. The browser opens a WebSocket at `/api/video/ws`. The session cookie links this socket to the user's jobs.
+   memory (`mini-moka`), keyed by file name and owner.
+3. The browser opens a WebSocket at `/api/video/ws`. Every video request is resolved to an owner: a signed-in user
+   (JWT in the `Authorization` header or the `access_token` cookie) or a guest (session cookie). The owner links this
+   socket to its jobs.
 4. `POST /api/video/jobs` runs `ffmpeg` as a child process with a timeout. A Tokio task parses its stderr and sends
-   progress through an `mpsc` channel to the session's WebSocket. When the job finishes, the processed file is streamed
+   progress through an `mpsc` channel to the owner's WebSocket. When the job finishes, the processed file is streamed
    back in the response.
 
 ### Design decisions

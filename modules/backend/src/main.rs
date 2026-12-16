@@ -38,7 +38,7 @@ fn main() -> Result<(), ServerError> {
 
 async fn app(app_config: AppConfig) -> Result<(), ServerError> {
   let pool = create_db_pool(&app_config.database_url, app_config.db_max_connections).await?;
-  let session_store = build_session_store(pool.clone(), app_config.is_production).await?;
+  let session_store = build_session_store(pool.clone(), &app_config).await?;
 
   run_migrations(&pool).await?;
 

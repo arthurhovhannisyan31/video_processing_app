@@ -12,7 +12,7 @@ mod test_password_reset {
   use sqlx::PgPool;
   use video_processing_server::core::app_config::AppConfig;
   use video_processing_server::core::email::{MockEmailSender, SentEmail};
-  use video_processing_server::core::error::ServerError;
+  use video_processing_server::core::error::{ApplicationError, ServerError};
   use video_processing_server::core::jwt::JwtService;
   use video_processing_server::features::auth::dto::AuthResponse;
   use video_processing_server::features::auth::middleware::authenticate_user;
@@ -288,7 +288,7 @@ mod test_password_reset {
     assert!(
       authenticate_user(&old_token, &jwt_service, &auth_service)
         .await
-        .is_some()
+        .is_ok()
     );
 
     // JWT iat has a seconds precision
@@ -299,18 +299,17 @@ mod test_password_reset {
       StatusCode::NO_CONTENT
     );
 
-    assert!(
-      authenticate_user(&old_token, &jwt_service, &auth_service)
-        .await
-        .is_none()
-    );
+    assert!(matches!(
+      authenticate_user(&old_token, &jwt_service, &auth_service).await,
+      Err(ApplicationError::Unauthorized)
+    ));
 
     let (_, new_auth) = login(&server, NEW_PASSWORD).await;
     let new_token = new_auth.expect("login succeeds").token;
     assert!(
       authenticate_user(&new_token, &jwt_service, &auth_service)
         .await
-        .is_some()
+        .is_ok()
     );
 
     Ok(())

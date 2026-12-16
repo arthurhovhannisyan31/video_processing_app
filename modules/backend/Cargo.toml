@@ -20,6 +20,7 @@ axum = { version = "0.8", features = ["macros", "multipart", "ws", "http2"] }
 axum_session = { version = "0.23.1", features = ["key-store"] }
 axum_session_sqlx = { version = "0.13.0", features = ["postgres", "tls-rustls"] }
 chrono = { version = "0.4", features = ["serde"] }
+cookie = "0.18.2"
 dotenvy = "0.15"
 futures-util = "0.3.34"
 getrandom = "0.4"
@@ -50,7 +51,6 @@ base64 = "0.23.1"
 [dev-dependencies]
 axum-extra = "0.12.6"
 axum-test = { version = "21.0", features = ["ws"] }
-cookie = "0.18.2"
 proptest = { version = "1.11.0", features = ["regex-syntax"] }
 tungstenite = "0.30.0"
 

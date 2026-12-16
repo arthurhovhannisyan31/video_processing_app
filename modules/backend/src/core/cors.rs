@@ -24,6 +24,7 @@ pub fn build_cors_layer(app_config: Arc<AppConfig>) -> CorsLayer {
       Method::GET,
       Method::POST,
       Method::PUT,
+      Method::PATCH,
       Method::DELETE,
     ])
     .allow_headers([
@@ -32,6 +33,13 @@ pub fn build_cors_layer(app_config: Arc<AppConfig>) -> CorsLayer {
       header::ACCEPT,
       header::COOKIE,
       header::UPGRADE,
+      header::RANGE,
+    ])
+    .expose_headers([
+      header::CONTENT_RANGE,
+      header::ACCEPT_RANGES,
+      header::CONTENT_LENGTH,
+      header::CONTENT_DISPOSITION,
     ])
     .allow_credentials(true)
 }

@@ -6,7 +6,7 @@ use common::utils;
 mod test_video_body_limit {
   use std::env;
 
-  use axum::http::{StatusCode, header};
+  use axum::http::StatusCode;
   use axum_test::TestServer;
   use axum_test::multipart::{MultipartForm, Part};
   use sqlx::PgPool;
@@ -41,7 +41,6 @@ mod test_video_body_limit {
     let response = server
       .post(&with_base_route(route))
       .multipart(form)
-      .add_header(header::AUTHORIZATION, "temporary-disabled")
       .expect_failure()
       .await;
 
@@ -85,7 +84,6 @@ mod test_video_body_limit {
     server
       .post(&with_base_route(routes::VIDEO_INSPECT))
       .multipart(form)
-      .add_header(header::AUTHORIZATION, "temporary-disabled")
       .await
       .assert_status_ok();
 

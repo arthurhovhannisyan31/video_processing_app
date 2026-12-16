@@ -23,15 +23,15 @@ Every video request is resolved to one owner: a signed-in user from the JWT, or 
 
 ## Acceptance criteria
 
-- [ ] A request with no token is a guest; a first request without a session gets a session cookie
-- [ ] Two requests with the same session cookie are the same guest; different cookies are different guests
-- [ ] Malformed, expired and wrongly signed tokens return 401 instead of falling back to guest
-- [ ] Tokens issued before the last password change return 401
-- [ ] A valid header or a valid cookie works; the header wins if both are sent
-- [ ] A signed-in request that also carries a session cookie is the user, not the guest
-- [ ] Cookie requests (either cookie) that change state from an unknown or missing Origin return 403
-- [ ] Bearer requests work without an Origin
-- [ ] Auth and system routes stay public
+- [x] A request with no token is a guest; a first request without a session gets a session cookie
+- [x] Two requests with the same session cookie are the same guest; different cookies are different guests
+- [x] Malformed, expired and wrongly signed tokens return 401 instead of falling back to guest
+- [x] Tokens issued before the last password change return 401
+- [x] A valid header or a valid cookie works; the header wins if both are sent
+- [x] A signed-in request that also carries a session cookie is the user, not the guest
+- [x] Cookie requests (either cookie) that change state from an unknown or missing Origin return 403
+- [x] Bearer requests work without an Origin
+- [x] Auth and system routes stay public
 
 ## Tests
 

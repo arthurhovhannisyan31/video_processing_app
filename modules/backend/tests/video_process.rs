@@ -11,7 +11,7 @@ mod test_video_process_api {
   use video_processing_server::router::routes;
 
   use crate::common::constants::{DEFAULT_FORM_DATA_ARGS, VP9_FORM_DATA_ARGS};
-  use crate::common::utils::setup_server;
+  use crate::common::utils::{setup_owner_servers, setup_server};
   use crate::utils::with_base_route;
 
   /// Important
@@ -543,20 +543,30 @@ mod test_video_process_api {
 
   #[sqlx::test(fixtures("create_user"))]
   async fn test_success_correct_video_file_1(pool: PgPool) -> Result<(), ServerError> {
-    let server = setup_server(pool).await?;
     let file_bytes: &[u8] = include_bytes!("./fixtures/media/dual_audio_tracks.mp4");
-    let form = process_form(file_bytes, "dual_audio_tracks.mp4");
 
-    assert_success_response(&server, form, "video/mp4").await
+    for (owner, server) in setup_owner_servers(pool).await? {
+      let form = process_form(file_bytes, "dual_audio_tracks.mp4");
+      assert_success_response(&server, form, "video/mp4")
+        .await
+        .inspect_err(|err| eprintln!("failed as {owner}: {err}"))?;
+    }
+
+    Ok(())
   }
 
   #[sqlx::test(fixtures("create_user"))]
   async fn test_success_correct_video_file_2(pool: PgPool) -> Result<(), ServerError> {
-    let server = setup_server(pool).await?;
     let file_bytes: &[u8] = include_bytes!("./fixtures/media/sample_av.mp4");
-    let form = process_form(file_bytes, "sample_av.mp4");
 
-    assert_success_response(&server, form, "video/mp4").await
+    for (owner, server) in setup_owner_servers(pool).await? {
+      let form = process_form(file_bytes, "sample_av.mp4");
+      assert_success_response(&server, form, "video/mp4")
+        .await
+        .inspect_err(|err| eprintln!("failed as {owner}: {err}"))?;
+    }
+
+    Ok(())
   }
 
   #[sqlx::test(fixtures("create_user"))]

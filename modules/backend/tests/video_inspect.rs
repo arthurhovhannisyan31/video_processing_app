@@ -6,7 +6,7 @@ mod test_video_inspect_api {
   use std::fs;
   use std::os::unix::fs::MetadataExt;
 
-  use axum::http::{StatusCode, header};
+  use axum::http::StatusCode;
   use axum_test::TestServer;
   use axum_test::multipart::{MultipartForm, Part};
   use sqlx::PgPool;
@@ -14,7 +14,7 @@ mod test_video_inspect_api {
   use video_processing_server::features::video::inspect::dto::VideoInspectionResponse;
   use video_processing_server::router::routes;
 
-  use crate::utils::{setup_router, with_base_route};
+  use crate::utils::{setup_owner_servers, setup_router, with_base_route};
 
   /// Important
   ///
@@ -22,16 +22,14 @@ mod test_video_inspect_api {
   ///
   /// include_bytes! reads files relative source file at compile time
   async fn assert_success_response(
-    server: TestServer,
+    server: &TestServer,
     form: MultipartForm,
-    token: String,
     file_name: &str,
     size: u64,
   ) -> Result<(), ServerError> {
     let response = server
       .post(&with_base_route(routes::VIDEO_INSPECT))
       .multipart(form)
-      .add_header(header::AUTHORIZATION, token)
       .expect_success()
       .await;
 
@@ -54,7 +52,6 @@ mod test_video_inspect_api {
     let response = server
       .post(&with_base_route(routes::VIDEO_INSPECT))
       .multipart(form)
-      .add_header(header::AUTHORIZATION, "temporary-disabled")
       .expect_failure()
       .await;
 
@@ -65,6 +62,21 @@ mod test_video_inspect_api {
         message: message.to_string()
       }
     );
+
+    Ok(())
+  }
+
+  /// Inspects the media file as a guest and as a signed-in user
+  async fn assert_success_for_owners(pool: PgPool, file_name: &str) -> Result<(), ServerError> {
+    let path = format!("./tests/fixtures/media/{file_name}");
+    let size = fs::metadata(&path)?.size();
+    let file_bytes = fs::read(&path)?;
+
+    for (owner, server) in setup_owner_servers(pool).await? {
+      assert_success_response(&server, video_form(&file_bytes, file_name), file_name, size)
+        .await
+        .inspect_err(|err| eprintln!("failed as {owner}: {err}"))?;
+    }
 
     Ok(())
   }
@@ -81,7 +93,6 @@ mod test_video_inspect_api {
     let router = setup_router(pool).await?;
     let server = TestServer::new(router);
     let file_name = "audio_only.m4a";
-    let bearer_token = "temporary-disabled";
     let file_bytes: &[u8] = include_bytes!("./fixtures/media/audio_only.m4a");
     let part_bytes = Part::bytes(file_bytes)
       .file_name(file_name)
@@ -91,7 +102,6 @@ mod test_video_inspect_api {
       .post(&with_base_route(routes::VIDEO_INSPECT))
       .add_header("X-Forwarded-For", "127.0.0.1")
       .multipart(form)
-      .add_header(header::AUTHORIZATION, bearer_token)
       .expect_failure()
       .await;
 
@@ -111,7 +121,6 @@ mod test_video_inspect_api {
     let router = setup_router(pool).await?;
     let server = TestServer::new(router);
     let file_name = "broken_truncated.mp4";
-    let bearer_token = "temporary-disabled";
     let file_bytes: &[u8] = include_bytes!("./fixtures/media/broken_truncated.mp4");
     let part_bytes = Part::bytes(file_bytes)
       .file_name(file_name)
@@ -120,7 +129,6 @@ mod test_video_inspect_api {
     let response = server
       .post(&with_base_route(routes::VIDEO_INSPECT))
       .multipart(form)
-      .add_header(header::AUTHORIZATION, bearer_token)
       .expect_failure()
       .await;
 
@@ -139,13 +147,11 @@ mod test_video_inspect_api {
   async fn test_fail_missing_video_field(pool: PgPool) -> Result<(), ServerError> {
     let router = setup_router(pool).await?;
     let server = TestServer::new(router);
-    let bearer_token = "temporary-disabled";
     let form = MultipartForm::new();
 
     let response = server
       .post(&with_base_route(routes::VIDEO_INSPECT))
       .multipart(form)
-      .add_header(header::AUTHORIZATION, bearer_token)
       .expect_failure()
       .await;
 
@@ -162,99 +168,22 @@ mod test_video_inspect_api {
 
   #[sqlx::test(fixtures("create_user"))]
   async fn test_success_correct_video_file_1(pool: PgPool) -> Result<(), ServerError> {
-    let router = setup_router(pool).await?;
-    let server = TestServer::new(router);
-    let file_name: &str = "dual_audio_tracks.mp4";
-    let bearer_token = "temporary-disabled".to_string();
-    let video_file_meta = fs::metadata("./tests/fixtures/media/dual_audio_tracks.mp4")?;
-    let file_bytes: &[u8] = include_bytes!("./fixtures/media/dual_audio_tracks.mp4");
-    let part_bytes = Part::bytes(file_bytes)
-      .file_name(file_name)
-      .mime_type("video/mp4");
-    let form = MultipartForm::new().add_part("video", part_bytes);
-
-    assert_success_response(
-      server,
-      form,
-      bearer_token,
-      file_name,
-      video_file_meta.size(),
-    )
-    .await?;
-
-    Ok(())
+    assert_success_for_owners(pool, "dual_audio_tracks.mp4").await
   }
 
   #[sqlx::test(fixtures("create_user"))]
   async fn test_success_correct_video_file_2(pool: PgPool) -> Result<(), ServerError> {
-    let router = setup_router(pool).await?;
-    let server = TestServer::new(router);
-    let file_name: &str = "sample_av.mp4";
-    let bearer_token = "temporary-disabled".to_string();
-    let video_file_meta = fs::metadata("./tests/fixtures/media/sample_av.mp4")?;
-    let file_bytes: &[u8] = include_bytes!("./fixtures/media/sample_av.mp4");
-    let part_bytes = Part::bytes(file_bytes)
-      .file_name(file_name)
-      .mime_type("video/mp4");
-    let form = MultipartForm::new().add_part("video", part_bytes);
-
-    assert_success_response(
-      server,
-      form,
-      bearer_token,
-      file_name,
-      video_file_meta.size(),
-    )
-    .await?;
-
-    Ok(())
+    assert_success_for_owners(pool, "sample_av.mp4").await
   }
 
   #[sqlx::test(fixtures("create_user"))]
   async fn test_success_correct_video_file_3(pool: PgPool) -> Result<(), ServerError> {
-    let router = setup_router(pool).await?;
-    let server = TestServer::new(router);
-    let file_name: &str = "vertical_no_audio.mp4";
-    let bearer_token = "temporary-disabled".to_string();
-    let video_file_meta = fs::metadata("./tests/fixtures/media/vertical_no_audio.mp4")?;
-    let file_bytes: &[u8] = include_bytes!("./fixtures/media/vertical_no_audio.mp4");
-    let part_bytes = Part::bytes(file_bytes)
-      .file_name(file_name)
-      .mime_type("video/mp4");
-    let form = MultipartForm::new().add_part("video", part_bytes);
-
-    assert_success_response(
-      server,
-      form,
-      bearer_token,
-      file_name,
-      video_file_meta.size(),
-    )
-    .await?;
-
-    Ok(())
+    assert_success_for_owners(pool, "vertical_no_audio.mp4").await
   }
 
   #[sqlx::test(fixtures("create_user"))]
   async fn test_success_correct_video_file_4(pool: PgPool) -> Result<(), ServerError> {
-    let router = setup_router(pool).await?;
-    let server = TestServer::new(router);
-    let file_name: &str = "3_4_mb.mp4";
-    let bearer_token = "temporary-disabled".to_string();
-    let video_file_meta = fs::metadata("./tests/fixtures/media/3_4_mb.mp4")?;
-    let file_bytes: &[u8] = include_bytes!("./fixtures/media/3_4_mb.mp4");
-    let form = video_form(file_bytes, file_name);
-
-    assert_success_response(
-      server,
-      form,
-      bearer_token,
-      file_name,
-      video_file_meta.size(),
-    )
-    .await?;
-
-    Ok(())
+    assert_success_for_owners(pool, "3_4_mb.mp4").await
   }
 
   #[sqlx::test(fixtures("create_user"))]
@@ -378,7 +307,6 @@ mod test_video_inspect_api {
     let response = server
       .post(&with_base_route(routes::VIDEO_INSPECT))
       .multipart(form)
-      .add_header(header::AUTHORIZATION, "temporary-disabled")
       .expect_success()
       .await;
 
