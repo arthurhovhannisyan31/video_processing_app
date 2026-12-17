@@ -1,7 +1,7 @@
-use std::env;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
+use std::{env, fmt};
 
 use axum::extract::FromRef;
 use serde::Deserialize;
@@ -9,6 +9,7 @@ use tracing::warn;
 
 use crate::core::app_state::AppState;
 use crate::core::error::{ServerError, StartupError};
+use crate::core::storage::{STORAGE_DEV_BUCKET, STORAGE_DEV_ENDPOINT, STORAGE_DEV_REGION};
 use crate::features::auth::constants::{
   PASSWORD_RESET_TTL_MIN, SMTP_DEV_FROM, SMTP_DEV_HOST, SMTP_DEV_PORT,
 };
@@ -32,6 +33,7 @@ pub struct AppConfig {
   pub frontend_url: String,
   pub password_reset_ttl: Duration,
   pub guest_retention: Duration,
+  pub storage: StorageConfig,
 }
 
 impl AppConfig {
@@ -49,6 +51,7 @@ impl AppConfig {
       .eq("true");
     let video = VideoConfig::from_env()?;
     let smtp = SmtpConfig::from_env(is_production)?;
+    let storage = StorageConfig::from_env(is_production)?;
 
     let host = env::var("BACKEND_HOST")
       .unwrap_or("127.0.0.1".into())
@@ -114,6 +117,7 @@ impl AppConfig {
       frontend_url,
       password_reset_ttl: Duration::from_secs(password_reset_ttl * 60),
       guest_retention: Duration::from_secs(guest_retention_hours * 3600),
+      storage,
     })
   }
 }
@@ -164,6 +168,61 @@ impl SmtpConfig {
       tls,
     })
   }
+}
+
+/// S3-compatible storage (Garage). Endpoint, region and bucket fall back to the local dev Garage;
+/// the keys are required
+#[derive(Clone, Deserialize)]
+pub struct StorageConfig {
+  pub endpoint: String,
+  pub region: String,
+  pub bucket: String,
+  pub access_key_id: String,
+  pub secret_access_key: String,
+}
+
+impl StorageConfig {
+  pub fn from_env(is_production: bool) -> Result<Self, ServerError> {
+    let endpoint = env_or_warn_in_production("BACKEND_STORAGE_ENDPOINT", is_production)?
+      .unwrap_or(STORAGE_DEV_ENDPOINT.to_string())
+      .trim_end_matches('/')
+      .to_string();
+    let region = env_or_warn_in_production("BACKEND_STORAGE_REGION", is_production)?
+      .unwrap_or(STORAGE_DEV_REGION.to_string());
+    let bucket = env_or_warn_in_production("BACKEND_STORAGE_BUCKET", is_production)?
+      .unwrap_or(STORAGE_DEV_BUCKET.to_string());
+    let access_key_id = required_env("BACKEND_STORAGE_ACCESS_KEY_ID")?;
+    let secret_access_key = required_env("BACKEND_STORAGE_SECRET_ACCESS_KEY")?;
+
+    Ok(Self {
+      endpoint,
+      region,
+      bucket,
+      access_key_id,
+      secret_access_key,
+    })
+  }
+}
+
+/// Credentials are redacted, so the config can be logged
+impl fmt::Debug for StorageConfig {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("StorageConfig")
+      .field("endpoint", &self.endpoint)
+      .field("region", &self.region)
+      .field("bucket", &self.bucket)
+      .field("access_key_id", &"[redacted]")
+      .field("secret_access_key", &"[redacted]")
+      .finish()
+  }
+}
+
+/// A variable that must be set and not empty. The error names the variable, never its value
+fn required_env(name: &str) -> Result<String, ServerError> {
+  env::var(name)
+    .ok()
+    .filter(|s| !s.is_empty())
+    .ok_or_else(|| StartupError::VarError(format!("Missing {name}")).into())
 }
 
 fn env_or_warn_in_production(
@@ -236,5 +295,26 @@ impl VideoConfig {
 impl FromRef<AppState> for Arc<AppConfig> {
   fn from_ref(app_state: &AppState) -> Self {
     app_state.app_config.clone()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn required_env_fails_when_missing() {
+    let err = required_env("BACKEND_TEST_SURELY_UNSET_VARIABLE").unwrap_err();
+    assert!(
+      err
+        .to_string()
+        .contains("Missing BACKEND_TEST_SURELY_UNSET_VARIABLE")
+    );
+  }
+
+  #[test]
+  fn required_env_reads_a_set_variable() {
+    // PATH is set in every environment the tests run in
+    assert!(required_env("PATH").is_ok());
   }
 }

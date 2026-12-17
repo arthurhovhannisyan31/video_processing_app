@@ -37,6 +37,9 @@ jobs:
       BACKEND_CORS_ORIGINS: ${{ vars.BACKEND_CORS_ORIGINS }}
       BACKEND_VIDEO_MOCK_PASSWORD_HASH: ${{ vars.BACKEND_VIDEO_MOCK_PASSWORD_HASH }}
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      # Tests use in-memory storage; the keys only have to be set
+      BACKEND_STORAGE_ACCESS_KEY_ID: test
+      BACKEND_STORAGE_SECRET_ACCESS_KEY: test
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

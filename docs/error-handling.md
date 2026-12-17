@@ -50,6 +50,7 @@ the system routes, and used as the result type in some integration tests.
 | `Conflict(msg)`                | 409    | `ErrorBody { msg }`                                      |
 | `Internal(msg)`                | 500    | `ErrorBody { "Internal server error" }`; `msg` is logged |
 | `ServiceUnavailable(msg)`      | 503    | empty; `msg` is logged                                   |
+| `InsufficientStorage(msg)`     | 507    | `ErrorBody { "Storage is full" }`; `msg` is logged       |
 
 Notes:
 
@@ -88,7 +89,7 @@ router and rate limiter (`core/governor.rs`) setup, `main.rs` / `http.rs`.
 It wraps third-party errors via `#[from]` (`io`, `sqlx`, `lettre`, `jsonwebtoken`, `argon2`,
 `serde_json`, int/float parsing, socket address parsing (`AddrParseError`), `http::Error`, tokio
 `JoinError`, axum WebSocket errors, tracing filter, `anyhow`)
-and nests `InputError` and `StartupError`. Own variants:
+and nests `InputError`, `StartupError` and `StorageError`. Own variants:
 
 - `Processing(String)` — `ffmpeg` / `ffprobe` failed to spawn, timed out or exited with an error.
 - `StaleCache(String)` — cached inspection data is outdated (currently unused).
@@ -98,6 +99,7 @@ Conversion to `ApplicationError`:
 | Variant                                  | Maps to                        | Message exposed |
 |------------------------------------------|--------------------------------|-----------------|
 | `InputError`, `StaleCache`, `OtherError` | `ApplicationError::BadRequest` | yes             |
+| `Storage`                                | see `StorageError` below       | no (logged)     |
 | everything else                          | `ApplicationError::Internal`   | no (logged)     |
 
 `ServerError` also implements `IntoResponse` by delegating to `ApplicationError`, so it can be
@@ -121,12 +123,27 @@ Raised in `features/video/{inspect,process}/form_data_reader.rs`, `features/vide
 `features/video/inspect/{types,utils}.rs` and `features/video/process/types.rs`. It travels as
 `ServerError::InputError` (`#[error(transparent)]`, so the message is unchanged).
 
+## `StorageError`
+
+File storage failures (`core/storage.rs`), returned by every `FileStorage` method. It travels as
+`ServerError::Storage`. Messages can contain object keys, so none reach the client.
+
+| Variant            | Raised when                                              | Maps to                                       |
+|--------------------|----------------------------------------------------------|-----------------------------------------------|
+| `NotFound(key)`    | the key doesn't exist                                    | `NotFound("File not found")` (404)            |
+| `Full(msg)`        | the bucket quota is reached (507 or a quota message)     | `InsufficientStorage` (507)                   |
+| `Unavailable(msg)` | connection failure, timeout, 5xx or 429 from storage     | `ServiceUnavailable` (503)                    |
+| `Other(msg)`       | invalid key or range, local file IO, anything else       | `Internal` (500)                              |
+
+How Garage reports a full bucket is confirmed in ticket 04 (`docs/file-storage-and-jobs/tickets/04-garage-deployment.md`).
+
 ## `StartupError`
 
 Boot-time failures. Converted into `ServerError::StartupError` and abort `main`; it does not reach
 clients.
 
-- `VarError(String)` — missing or invalid env variable (`core/app_config.rs`, `core/email.rs`).
+- `VarError(String)` — missing or invalid env variable (`core/app_config.rs`, `core/email.rs`,
+  `core/storage.rs`).
 - `Dotenv(dotenvy::Error)` — failed loading `.env` (only when `CONTAINER` is not `true`).
 - `MigrationError(MigrateError)` — failed running migrations (`core/database.rs`).
 - `SessionError(SessionError)` — failed creating the session store (`core/session.rs`).
