@@ -10,4 +10,5 @@ pub mod jwt;
 pub mod logging;
 pub mod openapi;
 pub mod session;
+pub mod storage;
 pub mod text_enum;

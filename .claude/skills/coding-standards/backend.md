@@ -8,6 +8,8 @@
 - New feature state: add a field to `AppState` (`src/core/app_state.rs`) and wire it in `AppState::new` **and** in
   `tests/common/utils.rs::setup_router_with_email` (it builds `AppState` by hand). Extract it in handlers with
   `State<Arc<FeatureState>>` via `FromRef`.
+- `impl FromRef<AppState> for X` goes in the same file as `X` (e.g. `Arc<VideoState>` in `features/video/state.rs`,
+  `Arc<dyn FileStorage>` in `core/storage.rs`), not in `core/app_state.rs`.
 - Shared infrastructure (config, DB, JWT, email, sessions, errors, openapi) lives in `src/core/`.
 
 ## Errors

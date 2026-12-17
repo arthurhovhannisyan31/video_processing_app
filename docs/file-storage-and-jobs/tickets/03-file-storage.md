@@ -17,11 +17,11 @@ Store and read files through one interface, without the rest of the code knowing
 
 ## Acceptance criteria
 
-- [ ] A stored file reads back byte for byte, in full and by range
-- [ ] Reading a missing key returns the not-found error
-- [ ] Deleting a missing key succeeds
-- [ ] A failed upload leaves no readable object
-- [ ] Credentials never appear in logs or error messages, including `Debug` output of the config
+- [x] A stored file reads back byte for byte, in full and by range
+- [x] Reading a missing key returns the not-found error
+- [x] Deleting a missing key succeeds
+- [x] A failed upload leaves no readable object
+- [x] Credentials never appear in logs or error messages, including `Debug` output of the config
 
 ## Tests
 

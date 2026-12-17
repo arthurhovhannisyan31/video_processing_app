@@ -13,6 +13,7 @@ use video_processing_server::core::email::MockEmailSender;
 use video_processing_server::core::error::ServerError;
 use video_processing_server::core::jwt::{Claims, JwtService};
 use video_processing_server::core::session::build_session_store;
+use video_processing_server::core::storage::ObjectFileStorage;
 use video_processing_server::features::auth::dto::{AuthRequest, AuthResponse};
 use video_processing_server::features::auth::repository::PostgresUserRepository;
 use video_processing_server::features::auth::service::{AuthService, PasswordResetConfig};
@@ -73,6 +74,7 @@ pub async fn setup_router_with_email(
       db_pool: pool,
       rate_limiters: Arc::new(Mutex::new(vec![])),
     }),
+    storage: Arc::new(ObjectFileStorage::in_memory()),
   };
 
   Ok((build_router(app_state, session_store)?, email_sender))

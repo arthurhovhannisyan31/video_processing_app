@@ -1,0 +1,325 @@
+mod common;
+
+#[cfg(test)]
+mod test_file_storage {
+  use std::io;
+  use std::path::PathBuf;
+  use std::pin::Pin;
+  use std::task::{Context, Poll};
+
+  use axum::http::StatusCode;
+  use axum::response::IntoResponse;
+  use chrono::{Duration, Utc};
+  use futures_util::TryStreamExt;
+  use tempfile::TempDir;
+  use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
+  use video_processing_server::core::app_config::StorageConfig;
+  use video_processing_server::core::error::{ApplicationError, ServerError};
+  use video_processing_server::core::storage::{
+    FileStorage, ObjectFileStorage, ObjectReader, STORAGE_CHUNK_SIZE, StorageError,
+  };
+
+  const KEY: &str = "jobs/1/source.mp4";
+  const ACCESS_KEY_ID: &str = "GK-test-access-key-id";
+  const SECRET_ACCESS_KEY: &str = "test-secret-access-key";
+
+  fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media/1_5_mb.mp4")
+  }
+
+  async fn fixture_bytes() -> Vec<u8> {
+    tokio::fs::read(fixture()).await.unwrap()
+  }
+
+  async fn collect(reader: ObjectReader) -> Vec<u8> {
+    let chunks: Vec<_> = reader.stream.try_collect().await.unwrap();
+    chunks.concat()
+  }
+
+  async fn stored() -> (ObjectFileStorage, Vec<u8>) {
+    let storage = ObjectFileStorage::in_memory();
+    let size = storage.put_file(KEY, &fixture()).await.unwrap();
+    let bytes = fixture_bytes().await;
+    assert_eq!(size, bytes.len() as u64);
+
+    (storage, bytes)
+  }
+
+  fn s3_config(endpoint: &str) -> StorageConfig {
+    StorageConfig {
+      endpoint: endpoint.to_string(),
+      region: "garage".to_string(),
+      bucket: "videos".to_string(),
+      access_key_id: ACCESS_KEY_ID.to_string(),
+      secret_access_key: SECRET_ACCESS_KEY.to_string(),
+    }
+  }
+
+  fn assert_no_credentials(text: &str) {
+    assert!(
+      !text.contains(ACCESS_KEY_ID),
+      "access key id leaked: {text}"
+    );
+    assert!(!text.contains(SECRET_ACCESS_KEY), "secret leaked: {text}");
+  }
+
+  /// Yields nothing and fails, standing in for a source that breaks mid-upload
+  struct FailingReader;
+
+  impl AsyncRead for FailingReader {
+    fn poll_read(
+      self: Pin<&mut Self>,
+      _cx: &mut Context<'_>,
+      _buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+      Poll::Ready(Err(io::Error::other("source broke")))
+    }
+  }
+
+  #[tokio::test]
+  async fn test_stored_file_reads_back_in_full() {
+    let (storage, bytes) = stored().await;
+
+    let reader = storage.read(KEY).await.unwrap();
+    assert_eq!(reader.size, bytes.len() as u64);
+    assert_eq!(collect(reader).await, bytes);
+  }
+
+  #[tokio::test]
+  async fn test_stored_file_reads_back_by_range() {
+    let (storage, bytes) = stored().await;
+    let len = bytes.len() as u64;
+
+    for range in [0..1, 0..1024, 1000..200_000, len - 10..len] {
+      let reader = storage.read_range(KEY, range.clone()).await.unwrap();
+      let expected = &bytes[range.start as usize..range.end as usize];
+      assert_eq!(reader.size, expected.len() as u64);
+      assert_eq!(collect(reader).await, expected);
+    }
+
+    // A range ending past the object is cut at its end
+    let reader = storage.read_range(KEY, len - 5..len + 100).await.unwrap();
+    assert_eq!(reader.size, 5);
+    assert_eq!(collect(reader).await, &bytes[bytes.len() - 5..]);
+  }
+
+  #[tokio::test]
+  async fn test_invalid_range_is_an_error() {
+    let (storage, _) = stored().await;
+
+    assert!(matches!(
+      storage.read_range(KEY, 10..10).await,
+      Err(StorageError::Other(_))
+    ));
+    assert!(
+      storage
+        .read_range(KEY, 1u64 << 40..(1u64 << 40) + 1)
+        .await
+        .is_err()
+    );
+  }
+
+  #[tokio::test]
+  async fn test_file_larger_than_one_part_round_trips() {
+    let storage = ObjectFileStorage::in_memory();
+    let bytes: Vec<u8> = (0..STORAGE_CHUNK_SIZE * 2 + 123)
+      .map(|i| (i % 251) as u8)
+      .collect();
+
+    let size = storage.put_reader(KEY, bytes.as_slice()).await.unwrap();
+    assert_eq!(size, bytes.len() as u64);
+    assert_eq!(collect(storage.read(KEY).await.unwrap()).await, bytes);
+
+    let start = STORAGE_CHUNK_SIZE as u64 - 10;
+    let reader = storage.read_range(KEY, start..start + 20).await.unwrap();
+    assert_eq!(
+      collect(reader).await,
+      &bytes[start as usize..start as usize + 20]
+    );
+  }
+
+  #[tokio::test]
+  async fn test_copy_to_file_matches_stored_file() {
+    let (storage, bytes) = stored().await;
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join("copy.mp4");
+
+    let size = storage.copy_to_file(KEY, &target).await.unwrap();
+    assert_eq!(size, bytes.len() as u64);
+    assert_eq!(tokio::fs::read(&target).await.unwrap(), bytes);
+  }
+
+  #[tokio::test]
+  async fn test_missing_key_returns_not_found() {
+    let storage = ObjectFileStorage::in_memory();
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join("copy.mp4");
+
+    assert!(matches!(
+      storage.read(KEY).await,
+      Err(StorageError::NotFound(key)) if key == KEY
+    ));
+    assert!(matches!(
+      storage.read_range(KEY, 0..10).await,
+      Err(StorageError::NotFound(_))
+    ));
+    assert!(matches!(
+      storage.copy_to_file(KEY, &target).await,
+      Err(StorageError::NotFound(_))
+    ));
+    assert!(!target.exists());
+  }
+
+  #[tokio::test]
+  async fn test_delete() {
+    let (storage, _) = stored().await;
+
+    storage.delete(KEY).await.unwrap();
+    assert!(matches!(
+      storage.read(KEY).await,
+      Err(StorageError::NotFound(_))
+    ));
+
+    // Deleting a missing key succeeds
+    storage.delete(KEY).await.unwrap();
+    storage.delete("jobs/never/existed.mp4").await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn test_failed_upload_leaves_no_readable_object() {
+    let storage = ObjectFileStorage::in_memory();
+
+    // Fails after more than one part, so a part was already sent
+    let data = vec![7u8; STORAGE_CHUNK_SIZE + 1024];
+    let source = data.as_slice().chain(FailingReader);
+    assert!(matches!(
+      storage.put_reader(KEY, source).await,
+      Err(StorageError::Other(_))
+    ));
+    assert!(matches!(
+      storage.read(KEY).await,
+      Err(StorageError::NotFound(_))
+    ));
+
+    // Fails before anything was read
+    assert!(storage.put_reader(KEY, FailingReader).await.is_err());
+    assert!(matches!(
+      storage.read(KEY).await,
+      Err(StorageError::NotFound(_))
+    ));
+
+    // Missing source file
+    let dir = TempDir::new().unwrap();
+    assert!(
+      storage
+        .put_file(KEY, &dir.path().join("missing.mp4"))
+        .await
+        .is_err()
+    );
+
+    assert!(storage.list(None).await.unwrap().is_empty());
+  }
+
+  #[tokio::test]
+  async fn test_failed_overwrite_keeps_previous_object() {
+    let (storage, bytes) = stored().await;
+
+    assert!(storage.put_reader(KEY, FailingReader).await.is_err());
+    assert_eq!(collect(storage.read(KEY).await.unwrap()).await, bytes);
+  }
+
+  #[tokio::test]
+  async fn test_list_with_last_modified() {
+    let storage = ObjectFileStorage::in_memory();
+    let before = Utc::now() - Duration::seconds(1);
+    for key in [
+      "jobs/1/source.mp4",
+      "jobs/1/output.mkv",
+      "jobs/12/source.mp4",
+    ] {
+      storage.put_file(key, &fixture()).await.unwrap();
+    }
+    let size = fixture_bytes().await.len() as u64;
+
+    let mut listed = storage.list(Some("jobs/1")).await.unwrap();
+    listed.sort_by(|a, b| a.key.cmp(&b.key));
+    let keys: Vec<_> = listed.iter().map(|o| o.key.as_str()).collect();
+    assert_eq!(keys, ["jobs/1/output.mkv", "jobs/1/source.mp4"]);
+    for object in &listed {
+      assert_eq!(object.size, size);
+      assert!(object.last_modified >= before && object.last_modified <= Utc::now());
+    }
+
+    assert_eq!(storage.list(None).await.unwrap().len(), 3);
+    assert!(storage.list(Some("jobs/2")).await.unwrap().is_empty());
+  }
+
+  #[tokio::test]
+  async fn test_invalid_key_is_rejected() {
+    let storage = ObjectFileStorage::in_memory();
+
+    assert!(matches!(
+      storage.put_file("jobs/../escape", &fixture()).await,
+      Err(StorageError::Other(_))
+    ));
+  }
+
+  #[tokio::test]
+  async fn test_in_memory_storage_is_available() {
+    ObjectFileStorage::in_memory().check().await.unwrap();
+  }
+
+  #[tokio::test]
+  async fn test_unreachable_storage_is_unavailable_without_credentials_in_errors() {
+    // Nothing listens on port 9 locally, so the connection is refused
+    let storage = ObjectFileStorage::s3(&s3_config("http://127.0.0.1:9")).unwrap();
+
+    let err = storage.check().await.unwrap_err();
+    assert!(matches!(err, StorageError::Unavailable(_)), "{err:?}");
+    assert_no_credentials(&err.to_string());
+    assert_no_credentials(&format!("{err:?}"));
+  }
+
+  #[test]
+  fn test_credentials_never_in_debug_output() {
+    let config = s3_config("http://127.0.0.1:9");
+    let debug = format!("{config:?} {config:#?}");
+    assert_no_credentials(&debug);
+    assert!(debug.contains("[redacted]"));
+
+    let storage = ObjectFileStorage::s3(&config).unwrap();
+    assert_no_credentials(&format!("{storage:?}"));
+  }
+
+  #[test]
+  fn test_storage_errors_map_to_responses() {
+    let status = |err: StorageError| {
+      ApplicationError::from(ServerError::from(err))
+        .into_response()
+        .status()
+    };
+
+    assert_eq!(
+      status(StorageError::NotFound(KEY.into())),
+      StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+      status(StorageError::Full("quota".into())),
+      StatusCode::INSUFFICIENT_STORAGE
+    );
+    assert_eq!(
+      status(StorageError::Unavailable("down".into())),
+      StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+      status(StorageError::Other("boom".into())),
+      StatusCode::INTERNAL_SERVER_ERROR
+    );
+
+    // The key never reaches the client
+    match ApplicationError::from(ServerError::from(StorageError::NotFound(KEY.into()))) {
+      ApplicationError::NotFound(message) => assert!(!message.contains(KEY)),
+      other => panic!("unexpected {other:?}"),
+    }
+  }
+}

@@ -15,6 +15,8 @@ use tracing_subscriber::filter::ParseError;
 use utoipa::ToSchema;
 use validator::ValidationErrors;
 
+use crate::core::storage::StorageError;
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct ErrorBody {
   pub message: String,
@@ -38,6 +40,8 @@ pub enum ApplicationError {
   Validation(#[from] ValidationErrors),
   #[error("Service unavailable: {0}")]
   ServiceUnavailable(String),
+  #[error("Insufficient storage: {0}")]
+  InsufficientStorage(String),
 }
 
 #[derive(Debug, Error)]
@@ -118,6 +122,8 @@ pub enum ServerError {
   SocketSink(#[from] axum::Error),
   #[error(transparent)]
   StartupError(#[from] StartupError),
+  #[error(transparent)]
+  Storage(#[from] StorageError),
   #[error("Tokio task error: {0}")]
   TokioTaskJoinError(#[from] tokio::task::JoinError),
   #[error("Failed parsing tracing env: {0}")]
@@ -160,6 +166,17 @@ impl IntoResponse for ApplicationError {
         error!(error = %err, "Service is unavailable");
 
         StatusCode::SERVICE_UNAVAILABLE.into_response()
+      }
+      ApplicationError::InsufficientStorage(err) => {
+        error!(error = %err, "Storage is full");
+
+        (
+          StatusCode::INSUFFICIENT_STORAGE,
+          Json(ErrorBody {
+            message: "Storage is full".to_string(),
+          }),
+        )
+          .into_response()
       }
     }
   }
@@ -208,6 +225,19 @@ impl From<ServerError> for ApplicationError {
       ServerError::SocketSink(err) => ApplicationError::Internal(err.to_string()),
       ServerError::TracingParseError(err) => ApplicationError::Internal(err.to_string()),
       ServerError::OtherError(err) => ApplicationError::BadRequest(err.to_string()),
+      ServerError::Storage(err) => err.into(),
+    }
+  }
+}
+
+/// Keys and backend details stay in logs; clients get generic messages
+impl From<StorageError> for ApplicationError {
+  fn from(value: StorageError) -> Self {
+    match value {
+      StorageError::NotFound(_) => ApplicationError::NotFound("File not found".to_string()),
+      StorageError::Full(err) => ApplicationError::InsufficientStorage(err),
+      StorageError::Unavailable(err) => ApplicationError::ServiceUnavailable(err),
+      StorageError::Other(err) => ApplicationError::Internal(err),
     }
   }
 }

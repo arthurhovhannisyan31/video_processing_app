@@ -26,7 +26,7 @@ and PostgreSQL. It exposes endpoints for user auth (incl. email-based password r
 ```
 src/
 ├── core/                     # cross-cutting concerns: config, app state, db pool, sessions, JWT, email, CORS,
-│                             # rate limiter config, logging, OpenAPI spec, error types
+│                             # rate limiter config, logging, OpenAPI spec, error types, file storage
 ├── features/
 │   ├── auth/                 # register/login, password forgot/reset, user model & repository, JWT + owner middleware
 │   ├── system/               # health, readiness, openapi endpoints
@@ -132,11 +132,26 @@ Key variables:
 | `BACKEND_PASSWORD_RESET_TTL_MIN`                                        | reset token lifetime in minutes (default 30)                            |
 | `BACKEND_SMTP_HOST`, `BACKEND_SMTP_PORT`, `BACKEND_SMTP_TLS`            | SMTP server; empty host falls back to Mailpit (`mailpit:1025`, no TLS)  |
 | `BACKEND_SMTP_USERNAME`, `BACKEND_SMTP_PASSWORD`, `BACKEND_SMTP_FROM`   | SMTP credentials and sender address                                     |
+| `BACKEND_STORAGE_ENDPOINT`, `BACKEND_STORAGE_REGION`                    | S3 storage URL and region (default `http://localhost:3900`, `garage`)   |
+| `BACKEND_STORAGE_BUCKET`                                                | storage bucket (default `videos`)                                       |
+| `BACKEND_STORAGE_ACCESS_KEY_ID`, `BACKEND_STORAGE_SECRET_ACCESS_KEY`    | storage credentials (required; redacted in `Debug` output)              |
 | `SENTRY_DSN`                                                            | Sentry DSN (required)                                                   |
 | `IS_PRODUCTION`                                                         | toggles production-only behavior (rate limiting, secure cookies)        |
 
-`DATABASE_URL`, `BACKEND_JWT_SECRET`, `BACKEND_CORS_ORIGINS`, `BACKEND_VIDEO_MOCK_PASSWORD_HASH` and `SENTRY_DSN` are
-required; the rest have defaults.
+`DATABASE_URL`, `BACKEND_JWT_SECRET`, `BACKEND_CORS_ORIGINS`, `BACKEND_VIDEO_MOCK_PASSWORD_HASH`, `SENTRY_DSN` and the
+two storage credentials are required; the rest have defaults.
+
+### File storage
+
+Files are stored through the `FileStorage` trait (`src/core/storage.rs`): store from a local file, read as a stream or
+by byte range, copy to a local file, delete, list with last-modified time, and an availability check. It is
+implemented on the `object_store` crate with an S3 backend (Garage) at runtime and an in-memory backend in tests, and
+lives in `AppState` as `Arc<dyn FileStorage>`. Transfers are streamed; uploads are multipart in 5 MiB parts, and a
+failed upload is aborted, so it never leaves a readable object. Storage knows nothing about owners: services check
+ownership in Postgres before calling it.
+
+Storage errors map to responses as: not found → 404 (`File not found`, the key isn't shown), full → 507, unavailable →
+503, other → 500.
 
 ## Running locally
 
@@ -194,7 +209,9 @@ cargo nextest run -E 'test(login)'       # tests whose name matches
 
 Tests need a running Postgres reachable via `DATABASE_URL` and `ffmpeg`/`ffprobe` on `PATH`. Integration tests in
 `tests/` use `#[sqlx::test(fixtures("create_user"))]`, which creates a fresh database per test; fixtures (SQL and sample
-media) live in `tests/fixtures/`. `tests/common/utils.rs` builds the router with a mock email sender. Property-based test
+media) live in `tests/fixtures/`. `tests/common/utils.rs` builds the router with a mock email sender and in-memory
+file storage, so tests need no running Garage; `BACKEND_STORAGE_ACCESS_KEY_ID` and
+`BACKEND_STORAGE_SECRET_ACCESS_KEY` still have to be set (any value works). Property-based test
 regressions are tracked under `proptest-regressions/`.
 
 ## Docker

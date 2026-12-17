@@ -51,8 +51,12 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
   sessions (`axum_session` in Postgres), tracing, compression (skipped for `video/*`), CORS, Sentry.
 - `src/features/{auth,system,video}` each contain routes / dto / service / repository / state. Per-feature state is a
   field of `AppState` (`src/core/app_state.rs`) and is extracted in handlers via `FromRef` (e.g.
-  `State<Arc<VideoState>>`). When adding a feature, wire its state into `AppState::new` **and** into
-  `tests/common/utils.rs::setup_router_with_email`, which builds `AppState` by hand (with `MockEmailSender`).
+  `State<Arc<VideoState>>`); each `impl FromRef<AppState>` lives in the same file as the type it extracts. When adding
+  a feature, wire its state into `AppState::new` **and** into `tests/common/utils.rs::setup_router_with_email`, which
+  builds `AppState` by hand (with `MockEmailSender`).
+- File storage: `core/storage.rs` `FileStorage` trait on `object_store` (S3/Garage at runtime, in memory in
+  `tests/common/utils.rs`), held in `AppState` as `Arc<dyn FileStorage>`. Never log or return storage keys or
+  credentials.
 - Errors: `DomainError` / `ServerError` convert into `ApplicationError`, which is the only `IntoResponse` mapping to
   HTTP
   status + `ErrorBody { message }` (`src/core/error.rs`). Handlers return `Result<_, ApplicationError>`.

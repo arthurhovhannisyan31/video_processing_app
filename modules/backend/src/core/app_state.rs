@@ -7,6 +7,7 @@ use crate::core::app_config::AppConfig;
 use crate::core::email::SmtpEmailSender;
 use crate::core::error::ServerError;
 use crate::core::jwt::JwtService;
+use crate::core::storage::{FileStorage, ObjectFileStorage};
 use crate::features::auth::repository::PostgresUserRepository;
 use crate::features::auth::service::{AuthService, PasswordResetConfig};
 use crate::features::auth::state::AuthState;
@@ -20,6 +21,7 @@ pub struct AppState {
   pub app_config: Arc<AppConfig>,
   pub video_state: Arc<VideoState>,
   pub system_state: Arc<SystemState>,
+  pub storage: Arc<dyn FileStorage>,
 }
 
 impl AppState {
@@ -27,6 +29,7 @@ impl AppState {
     let jwt_service = JwtService::new(app_config.jwt_secret.clone())?;
     let users_repo = PostgresUserRepository::new(pool.clone());
     let email_sender = Arc::new(SmtpEmailSender::new(&app_config.smtp)?);
+    let storage = Arc::new(ObjectFileStorage::s3(&app_config.storage)?);
     let auth_service = AuthService::new(
       users_repo,
       jwt_service.clone(),
@@ -49,6 +52,7 @@ impl AppState {
         db_pool: pool,
         rate_limiters: Arc::new(Mutex::new(vec![])),
       }),
+      storage,
     })
   }
 }
