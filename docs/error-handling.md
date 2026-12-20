@@ -10,7 +10,7 @@ the top layer is turned into an HTTP response:
 ```text
 InputError   ──► ServerError ──┐
 StartupError ──► ServerError   ├──► ApplicationError ──► HTTP status + ErrorBody
-DomainError  ──────────────────┘
+DomainError  ──────────────────┘   (also ──► ServerError)
 ```
 
 | Type               | Layer             | Responsibility                                                   |
@@ -50,7 +50,7 @@ the system routes, and used as the result type in some integration tests.
 | `Conflict(msg)`                | 409    | `ErrorBody { msg }`                                      |
 | `Internal(msg)`                | 500    | `ErrorBody { "Internal server error" }`; `msg` is logged |
 | `ServiceUnavailable(msg)`      | 503    | empty; `msg` is logged                                   |
-| `InsufficientStorage(msg)`     | 507    | `ErrorBody { "Storage is full" }`; `msg` is logged       |
+| `InsufficientStorage(msg)`     | 507    | `ErrorBody` with a fixed "try again later" message       |
 
 Notes:
 
@@ -58,6 +58,8 @@ Notes:
 - `Validation` comes from `payload.validate()?` on DTOs deriving `validator::Validate` (auth routes).
 - `ServiceUnavailable` is used by the readiness probe (`features/system/routes.rs`) when the DB check
   fails.
+- `InsufficientStorage` isn't logged here. `FileService` (`features/files/service.rs`) logs `Storage is full` as an error
+  when it happens, because workers store files without an HTTP response.
 
 ## `DomainError`
 
@@ -65,7 +67,8 @@ Business and persistence errors. Returned by the `UserRepository` trait and its 
 implementation (`features/auth/repository.rs`), e.g. a unique constraint violation on
 username/email becomes `UserAlreadyExists`, and by `JobRepository` (`features/jobs/repository.rs`) and `FileRepository`
 (`features/files/repository.rs`), where a second file of the same kind for a job becomes
-`FileAlreadyExists`.
+`FileAlreadyExists`. `FileRepository::reserve` returns the two quota errors. Their text is shown to the user and tells
+them what to do, so it can also be stored as a job's error.
 
 | Variant              | Maps to                              |
 |----------------------|--------------------------------------|
@@ -73,6 +76,9 @@ username/email becomes `UserAlreadyExists`, and by `JobRepository` (`features/jo
 | `InvalidCredentials` | `ApplicationError::Unauthorized`     |
 | `UserAlreadyExists`  | `ApplicationError::Conflict`         |
 | `FileAlreadyExists`  | `ApplicationError::Conflict`         |
+| `JobNotFound`        | `ApplicationError::NotFound`         |
+| `OwnerQuotaExceeded` | `ApplicationError::Conflict`         |
+| `GuestQuotaExceeded` | `ApplicationError::Conflict`         |
 | `UserNotFound(id)`   | `ApplicationError::NotFound`         |
 | `Internal(msg)`      | `ApplicationError::Internal`         |
 | `SqlxError(err)`     | `ApplicationError::Internal`         |
@@ -89,7 +95,7 @@ router and rate limiter (`core/governor.rs`) setup, `main.rs` / `http.rs`.
 It wraps third-party errors via `#[from]` (`io`, `sqlx`, `lettre`, `jsonwebtoken`, `argon2`,
 `serde_json`, int/float parsing, socket address parsing (`AddrParseError`), `http::Error`, tokio
 `JoinError`, axum WebSocket errors, tracing filter, `anyhow`)
-and nests `InputError`, `StartupError` and `StorageError`. Own variants:
+and nests `DomainError`, `InputError`, `StartupError` and `StorageError`. Own variants:
 
 - `Processing(String)` — `ffmpeg` / `ffprobe` failed to spawn, timed out or exited with an error.
 - `StaleCache(String)` — cached inspection data is outdated (currently unused).
@@ -99,6 +105,7 @@ Conversion to `ApplicationError`:
 | Variant                                  | Maps to                        | Message exposed |
 |------------------------------------------|--------------------------------|-----------------|
 | `InputError`, `StaleCache`, `OtherError` | `ApplicationError::BadRequest` | yes             |
+| `Domain`                                 | see `DomainError` above        | depends         |
 | `Storage`                                | see `StorageError` below       | no (logged)     |
 | everything else                          | `ApplicationError::Internal`   | no (logged)     |
 

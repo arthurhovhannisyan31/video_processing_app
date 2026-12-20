@@ -13,6 +13,9 @@ use crate::core::storage::{STORAGE_DEV_BUCKET, STORAGE_DEV_ENDPOINT, STORAGE_DEV
 use crate::features::auth::constants::{
   PASSWORD_RESET_TTL_MIN, SMTP_DEV_FROM, SMTP_DEV_HOST, SMTP_DEV_PORT,
 };
+use crate::features::files::constants::{
+  STORAGE_GUEST_LIMIT_BYTES, STORAGE_GUEST_TOTAL_LIMIT_BYTES, STORAGE_USER_LIMIT_BYTES,
+};
 use crate::features::video::constants::{
   GUEST_RETENTION_HOURS, VIDEO_INSPECT_TIMEOUT, VIDEO_MAX_BODY_SIZE, VIDEO_MAX_CONCURRENT_JOBS,
   VIDEO_PROCESS_TIMEOUT, VIDEO_RATE_LIMIT_PERIOD, VIDEO_RATE_LIMIT_SIZE,
@@ -34,6 +37,7 @@ pub struct AppConfig {
   pub password_reset_ttl: Duration,
   pub guest_retention: Duration,
   pub storage: StorageConfig,
+  pub quota: QuotaConfig,
 }
 
 impl AppConfig {
@@ -52,6 +56,7 @@ impl AppConfig {
     let video = VideoConfig::from_env()?;
     let smtp = SmtpConfig::from_env(is_production)?;
     let storage = StorageConfig::from_env(is_production)?;
+    let quota = QuotaConfig::from_env()?;
 
     let host = env::var("BACKEND_HOST")
       .unwrap_or("127.0.0.1".into())
@@ -118,6 +123,7 @@ impl AppConfig {
       password_reset_ttl: Duration::from_secs(password_reset_ttl * 60),
       guest_retention: Duration::from_secs(guest_retention_hours * 3600),
       storage,
+      quota,
     })
   }
 }
@@ -217,6 +223,48 @@ impl fmt::Debug for StorageConfig {
   }
 }
 
+/// Storage limits in bytes. The limit for all files together is set in Garage
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct QuotaConfig {
+  pub user_limit: i64,
+  pub guest_limit: i64,
+  /// For all guests together
+  pub guest_total_limit: i64,
+}
+
+impl QuotaConfig {
+  pub fn from_env() -> Result<Self, ServerError> {
+    let limit = |name: &str, default| parse_limit(name, env::var(name).ok(), default);
+
+    Ok(Self {
+      user_limit: limit("BACKEND_STORAGE_USER_LIMIT_BYTES", STORAGE_USER_LIMIT_BYTES)?,
+      guest_limit: limit(
+        "BACKEND_STORAGE_GUEST_LIMIT_BYTES",
+        STORAGE_GUEST_LIMIT_BYTES,
+      )?,
+      guest_total_limit: limit(
+        "BACKEND_STORAGE_GUEST_TOTAL_LIMIT_BYTES",
+        STORAGE_GUEST_TOTAL_LIMIT_BYTES,
+      )?,
+    })
+  }
+}
+
+/// An empty value counts as unset: the deploy workflow writes unset variables as empty
+fn parse_limit(name: &str, value: Option<String>, default: i64) -> Result<i64, ServerError> {
+  let Some(value) = value.filter(|s| !s.is_empty()) else {
+    return Ok(default);
+  };
+  let limit = value
+    .parse::<i64>()
+    .map_err(|e| StartupError::VarError(format!("Invalid {name} variable: {e}")))?;
+  if limit <= 0 {
+    Err(StartupError::VarError(format!("{name} must be > 0")))?;
+  }
+
+  Ok(limit)
+}
+
 /// A variable that must be set and not empty. The error names the variable, never its value
 fn required_env(name: &str) -> Result<String, ServerError> {
   env::var(name)
@@ -301,6 +349,21 @@ impl FromRef<AppState> for Arc<AppConfig> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn limit_falls_back_to_default_when_unset_or_empty() {
+    assert_eq!(parse_limit("LIMIT", None, 5).unwrap(), 5);
+    assert_eq!(parse_limit("LIMIT", Some(String::new()), 5).unwrap(), 5);
+    assert_eq!(parse_limit("LIMIT", Some("7".into()), 5).unwrap(), 7);
+  }
+
+  #[test]
+  fn limit_rejects_invalid_values() {
+    for value in ["abc", "1.5", "100MB", "0", "-1", "9223372036854775808"] {
+      let err = parse_limit("LIMIT", Some(value.into()), 5).unwrap_err();
+      assert!(err.to_string().contains("LIMIT"), "{value}: {err}");
+    }
+  }
 
   #[test]
   fn required_env_fails_when_missing() {

@@ -18,14 +18,14 @@ Keep each owner within their limit, and guests within their shared limit, even w
 
 ## Acceptance criteria
 
-- [ ] A file that fits exactly is accepted; one byte more is rejected
-- [ ] Parallel reservations can't exceed the limit together
-- [ ] A failed store releases the reservation and the space
-- [ ] One owner's usage doesn't affect another's, including a user and a guest
-- [ ] Guests are held to the guest limit; users aren't affected by the guest total
-- [ ] Parallel guest reservations can't exceed the guest total
-- [ ] All three messages tell the user what to do, and differ from each other
-- [ ] No lock is held while the object is being uploaded
+- [x] A file that fits exactly is accepted; one byte more is rejected
+- [x] Parallel reservations can't exceed the limit together
+- [x] A failed store releases the reservation and the space
+- [x] One owner's usage doesn't affect another's, including a user and a guest
+- [x] Guests are held to the guest limit; users aren't affected by the guest total
+- [x] Parallel guest reservations can't exceed the guest total
+- [x] All three messages tell the user what to do, and differ from each other
+- [x] No lock is held while the object is being uploaded
 
 ## Tests
 

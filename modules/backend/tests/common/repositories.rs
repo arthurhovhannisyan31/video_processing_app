@@ -2,6 +2,7 @@
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
+use video_processing_server::core::app_config::QuotaConfig;
 use video_processing_server::core::session::SessionId;
 use video_processing_server::features::auth::model::UserId;
 use video_processing_server::features::files::model::{FileKind, NewStoredFile};
@@ -38,6 +39,14 @@ pub fn guest() -> Owner {
 pub async fn create_job(repo: &PostgresJobRepository, owner: &Owner) -> Job {
   repo.create(owner, None).await.unwrap()
 }
+
+/// Limits no test file reaches
+#[allow(dead_code)]
+pub const UNLIMITED: QuotaConfig = QuotaConfig {
+  user_limit: i64::MAX,
+  guest_limit: i64::MAX,
+  guest_total_limit: i64::MAX,
+};
 
 #[allow(dead_code)]
 pub fn new_file(job_id: JobId, kind: FileKind) -> NewStoredFile {

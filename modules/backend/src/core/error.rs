@@ -56,6 +56,15 @@ pub enum DomainError {
   UserAlreadyExists,
   #[error("Job already has a file of this kind")]
   FileAlreadyExists,
+  #[error("Job not found")]
+  JobNotFound,
+  /// Shown to the user, like `GuestQuotaExceeded`
+  #[error("You have used up your storage space. Delete some of your files and try again")]
+  OwnerQuotaExceeded,
+  #[error(
+    "Storage shared by all guests is full. Sign in to use your own storage space, or try again later"
+  )]
+  GuestQuotaExceeded,
   #[error("User not found: {0}")]
   UserNotFound(i64),
   #[error("Sqlx error")]
@@ -88,6 +97,8 @@ pub enum InputError {
 pub enum ServerError {
   #[error("Parse addr error: {0}")]
   AddrParseError(#[from] AddrParseError),
+  #[error(transparent)]
+  Domain(#[from] DomainError),
   #[error("Email address error: {0}")]
   EmailAddress(#[from] lettre::address::AddressError),
   #[error("Email message error: {0}")]
@@ -167,17 +178,16 @@ impl IntoResponse for ApplicationError {
 
         StatusCode::SERVICE_UNAVAILABLE.into_response()
       }
-      ApplicationError::InsufficientStorage(err) => {
-        error!(error = %err, "Storage is full");
-
-        (
-          StatusCode::INSUFFICIENT_STORAGE,
-          Json(ErrorBody {
-            message: "Storage is full".to_string(),
-          }),
-        )
-          .into_response()
-      }
+      // Logged by `FileService`, which also stores files outside of requests
+      ApplicationError::InsufficientStorage(_) => (
+        StatusCode::INSUFFICIENT_STORAGE,
+        Json(ErrorBody {
+          message: "The service is out of storage space. This isn't caused by your files, please \
+                    try again later"
+            .to_string(),
+        }),
+      )
+        .into_response(),
     }
   }
 }
@@ -194,6 +204,10 @@ impl From<DomainError> for ApplicationError {
       DomainError::FileAlreadyExists => {
         ApplicationError::Conflict("Job already has a file of this kind".to_string())
       }
+      DomainError::JobNotFound => ApplicationError::NotFound(value.to_string()),
+      DomainError::OwnerQuotaExceeded | DomainError::GuestQuotaExceeded => {
+        ApplicationError::Conflict(value.to_string())
+      }
       DomainError::UserNotFound(id) => {
         ApplicationError::NotFound(format!("User not found: {}", id))
       }
@@ -206,6 +220,7 @@ impl From<ServerError> for ApplicationError {
   fn from(value: ServerError) -> Self {
     match value {
       ServerError::AddrParseError(err) => ApplicationError::Internal(err.to_string()),
+      ServerError::Domain(err) => err.into(),
       ServerError::EmailAddress(err) => ApplicationError::Internal(err.to_string()),
       ServerError::EmailMessage(err) => ApplicationError::Internal(err.to_string()),
       ServerError::EmailTransport(err) => ApplicationError::Internal(err.to_string()),

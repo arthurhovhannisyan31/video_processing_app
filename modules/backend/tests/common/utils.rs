@@ -18,6 +18,8 @@ use video_processing_server::features::auth::dto::{AuthRequest, AuthResponse};
 use video_processing_server::features::auth::repository::PostgresUserRepository;
 use video_processing_server::features::auth::service::{AuthService, PasswordResetConfig};
 use video_processing_server::features::auth::state::AuthState;
+use video_processing_server::features::files::repository::PostgresFileRepository;
+use video_processing_server::features::files::service::FileService;
 use video_processing_server::features::jobs::model::Owner;
 use video_processing_server::features::system::state::SystemState;
 use video_processing_server::features::video::service::VideoService;
@@ -82,6 +84,11 @@ async fn build_test_router(
       token_ttl: app_config.password_reset_ttl,
     },
   );
+  let file_service = FileService::new(
+    Arc::new(PostgresFileRepository::new(pool.clone())),
+    storage.clone(),
+    app_config.quota,
+  );
   let app_state = AppState {
     auth_state: Arc::new(AuthState {
       auth_service,
@@ -96,6 +103,7 @@ async fn build_test_router(
       rate_limiters: Arc::new(Mutex::new(vec![])),
     }),
     storage,
+    file_service: Arc::new(file_service),
   };
 
   Ok((build_router(app_state, session_store)?, email_sender))
