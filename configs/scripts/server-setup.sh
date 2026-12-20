@@ -7,6 +7,10 @@ DOMAIN="api.videoprocessing.app"
 # Run from the directory holding docker-compose.prod.yml and the configs
 cd "$(dirname "$0")"
 
+# Recreate file storage, so changes to garage.toml and the storage limit apply.
+# Files, keys and settings live in volumes and are kept
+docker compose --file docker-compose.prod.yml up -d --force-recreate garage garage-setup
+
 # Pull and (re)start the backend for the IMAGE_TAG written to .env
 docker compose --file docker-compose.prod.yml pull backend
 docker compose --file docker-compose.prod.yml up -d backend

@@ -56,7 +56,8 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
   builds `AppState` by hand (with `MockEmailSender`).
 - File storage: `core/storage.rs` `FileStorage` trait on `object_store` (S3/Garage at runtime, in memory in
   `tests/common/utils.rs`), held in `AppState` as `Arc<dyn FileStorage>`. Never log or return storage keys or
-  credentials.
+  credentials. Garage runs in both compose files; the one-shot `garage-setup` service applies
+  `STORAGE_TOTAL_LIMIT_BYTES` as the bucket quota on every start.
 - Errors: `DomainError` / `ServerError` convert into `ApplicationError`, which is the only `IntoResponse` mapping to
   HTTP
   status + `ErrorBody { message }` (`src/core/error.rs`). Handlers return `Result<_, ApplicationError>`.

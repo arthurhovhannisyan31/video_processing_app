@@ -7,12 +7,15 @@ mod test_file_storage {
   use std::pin::Pin;
   use std::task::{Context, Poll};
 
-  use axum::http::StatusCode;
+  use axum::Router;
+  use axum::http::{Method, StatusCode, header};
   use axum::response::IntoResponse;
+  use axum::routing::any;
   use chrono::{Duration, Utc};
   use futures_util::TryStreamExt;
   use tempfile::TempDir;
   use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
+  use tokio::net::TcpListener;
   use video_processing_server::core::app_config::StorageConfig;
   use video_processing_server::core::error::{ApplicationError, ServerError};
   use video_processing_server::core::storage::{
@@ -52,6 +55,45 @@ mod test_file_storage {
       bucket: "videos".to_string(),
       access_key_id: ACCESS_KEY_ID.to_string(),
       secret_access_key: SECRET_ACCESS_KEY.to_string(),
+    }
+  }
+
+  /// Serves `router` on a free local port and returns its URL
+  async fn serve(router: Router) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    url
+  }
+
+  /// Answers like Garage with a full bucket: parts are accepted, completing is refused with a 403,
+  /// and the upload is gone by the time the client aborts it
+  async fn full_garage(method: Method) -> impl IntoResponse {
+    match method {
+      Method::PUT => (StatusCode::OK, [(header::ETAG, "\"part\"")], String::new()),
+      Method::DELETE => (
+        StatusCode::NOT_FOUND,
+        [(header::ETAG, "")],
+        "<Error><Code>NoSuchUpload</Code></Error>".to_string(),
+      ),
+      _ => unreachable!("unexpected {method}"),
+    }
+  }
+
+  async fn full_garage_post(uri: axum::http::Uri) -> impl IntoResponse {
+    if uri.query().is_some_and(|q| q.contains("uploadId=")) {
+      (
+        StatusCode::FORBIDDEN,
+        "<Error><Code>AccessDenied</Code><Message>Forbidden: Bucket size quota is reached, \
+         maximum total size of objects for this bucket: 1.</Message></Error>",
+      )
+    } else {
+      (
+        StatusCode::OK,
+        "<InitiateMultipartUploadResult><Bucket>videos</Bucket><Key>k</Key>\
+         <UploadId>upload</UploadId></InitiateMultipartUploadResult>",
+      )
     }
   }
 
@@ -278,6 +320,31 @@ mod test_file_storage {
     assert!(matches!(err, StorageError::Unavailable(_)), "{err:?}");
     assert_no_credentials(&err.to_string());
     assert_no_credentials(&format!("{err:?}"));
+  }
+
+  #[tokio::test]
+  async fn test_full_bucket_is_reported_as_full() {
+    let url = serve(Router::new().fallback(any(full_garage).post(full_garage_post))).await;
+    let storage = ObjectFileStorage::s3(&s3_config(&url)).unwrap();
+
+    let err = storage.put_file(KEY, &fixture()).await.unwrap_err();
+    assert!(matches!(err, StorageError::Full(_)), "{err:?}");
+    assert_no_credentials(&err.to_string());
+  }
+
+  #[tokio::test]
+  async fn test_storage_that_never_answers_is_unavailable() {
+    let url = serve(Router::new().fallback(std::future::pending::<StatusCode>)).await;
+    let storage = ObjectFileStorage::s3(&s3_config(&url)).unwrap();
+
+    // Less than the 3 s timeout of the container healthcheck
+    let result = tokio::time::timeout(std::time::Duration::from_millis(2900), storage.check())
+      .await
+      .expect("check answers in time");
+    assert!(
+      matches!(result, Err(StorageError::Unavailable(_))),
+      "{result:?}"
+    );
   }
 
   #[test]

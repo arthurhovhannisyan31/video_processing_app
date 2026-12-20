@@ -25,11 +25,7 @@ const attachmentVariants = cva(
 );
 
 export type AttachmentStateType =
-  | "idle"
-  | "uploading"
-  | "processing"
-  | "error"
-  | "done";
+  "idle" | "uploading" | "processing" | "error" | "done";
 
 function Attachment({
   className,

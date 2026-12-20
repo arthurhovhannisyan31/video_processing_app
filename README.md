@@ -87,7 +87,7 @@ It's a monorepo with a Rust API server and a Next.js web client:
 ├── modules/
 │   ├── backend/     # Rust API server (see modules/backend/README.md)
 │   └── frontend/    # Next.js web client (see modules/frontend/README.md)
-├── configs/         # shared scripts, docker files, nginx configs, git hooks
+├── configs/         # shared scripts, docker files, nginx and garage configs, git hooks
 ├── static/images/   # architecture diagram (SVG source + PNG)
 ├── .github/         # CI/CD workflows and composite actions
 ├── docker-compose.dev.yml
@@ -140,13 +140,15 @@ You can run the backend services with Docker Compose:
 docker compose -f docker-compose.dev.yml --env-file .env.container up --build
 ```
 
-`make dev` runs the same command without `--build`.
+`make run` runs the same command without `--build`.
 
-This starts Postgres, the backend, [Mailpit](https://mailpit.axllent.org/) (catches password reset emails, web UI at
+This starts Postgres, [Garage](https://garagehq.deuxfleurs.fr/) (S3-compatible file storage on `127.0.0.1:3900`, config in
+[`configs/garage`](configs/garage)), the backend, [Mailpit](https://mailpit.axllent.org/) (catches password reset emails, web UI at
 http://localhost:8025) and an nginx reverse proxy on port `8080` (dev config in [`configs/nginx`](configs/nginx)).
 The frontend is not part of the compose setup; run it with `make frontend`.
 
-`docker-compose.prod.yml` runs the published backend image (`IMAGE_TAG`) with Postgres, nginx and certbot.
+`docker-compose.prod.yml` runs the published backend image (`IMAGE_TAG`) with Postgres, Garage, nginx and
+certbot. Garage publishes no port in production.
 
 ## Common commands (Makefile)
 
@@ -155,7 +157,7 @@ Run from the repo root; each target delegates into the relevant module.
 | Command                             | Description                                                                     |
 |-------------------------------------|---------------------------------------------------------------------------------|
 | `make prepare`                      | install git hooks, prepare SQLx offline cache, generate the frontend API client |
-| `make dev`                          | start the dev Docker Compose stack (`docker-compose.dev.yml`, `.env.container`) |
+| `make run`                          | start the dev Docker Compose stack (`docker-compose.dev.yml`, `.env.container`) |
 | `make backend` / `make frontend`    | run the backend / frontend dev servers                                          |
 | `make check`                        | lint both modules (`cargo clippy`, `yarn check`)                                |
 | `make format` / `make format-check` | format both modules / verify formatting in CI                                   |
@@ -182,8 +184,8 @@ GitHub Actions workflows in [`.github/workflows`](.github/workflows):
   lints, format-checks and tests both modules
 - **packages-validation**: `cargo audit` and `yarn npm audit`
 - **cleanup-caches**: clears GitHub Actions caches for closed branches
-- **server-build-and-deploy**: manual. Builds the backend Docker image, pushes it to Docker Hub, uploads compose and
-  nginx configs to the VPS over SSH, writes the production env file and restarts the containers. It can skip the build
+- **server-build-and-deploy**: manual. Builds the backend Docker image, pushes it to Docker Hub, uploads compose,
+  nginx and garage configs to the VPS over SSH, writes the production env file and restarts the containers. It can skip the build
   and redeploy the current tag.
 - **release**: manual. Merges `develop` into `main` and creates a semantic versioned release
 

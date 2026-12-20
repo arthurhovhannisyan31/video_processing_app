@@ -22,11 +22,13 @@ use object_store::client::HttpError;
 use object_store::memory::InMemory;
 use object_store::path::Path as ObjectPath;
 use object_store::{
-  ClientOptions, GetOptions, ObjectStore, ObjectStoreExt, RetryConfig, RetryError, WriteMultipart,
+  ClientOptions, GetOptions, MultipartUpload, ObjectStore, ObjectStoreExt, PutPayload, PutResult,
+  RetryConfig, RetryError, UploadPart, WriteMultipart,
 };
 use thiserror::Error;
 use tokio::fs::File;
 use tokio::io::{AsyncRead, AsyncWriteExt};
+use tokio::time::timeout;
 use tokio_util::io::ReaderStream;
 use tracing::warn;
 
@@ -46,6 +48,8 @@ const STORAGE_UPLOAD_CONCURRENCY: usize = 2;
 const FILE_READ_BUFFER: usize = 64 * 1024;
 /// Key used to check availability; it doesn't need to exist
 const HEALTHCHECK_KEY: &str = "healthcheck/probe";
+/// Shorter than the 3 s container healthcheck, so `/api/ready` answers before it gives up
+const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RETRIES: usize = 3;
@@ -107,7 +111,7 @@ pub trait FileStorage: Send + Sync {
   /// Objects under `prefix` (whole path segments: `jobs/1` doesn't match `jobs/12`), or all objects
   async fn list(&self, prefix: Option<&str>) -> Result<Vec<ObjectInfo>, StorageError>;
 
-  /// Fails with `Unavailable` when storage can't be reached
+  /// Fails with `Unavailable` when storage can't be reached or doesn't answer in time
   async fn check(&self) -> Result<(), StorageError>;
 }
 
@@ -128,13 +132,14 @@ impl ObjectFileStorage {
   pub fn s3(config: &StorageConfig) -> Result<Self, ServerError> {
     let store = AmazonS3Builder::new()
       .with_endpoint(&config.endpoint)
-      .with_allow_http(config.endpoint.starts_with("http://"))
       .with_region(&config.region)
       .with_bucket_name(&config.bucket)
       .with_access_key_id(&config.access_key_id)
       .with_secret_access_key(&config.secret_access_key)
       .with_client_options(
+        // Set here: `with_client_options` replaces what the builder's `with_allow_http` sets
         ClientOptions::new()
+          .with_allow_http(config.endpoint.starts_with("http://"))
           .with_connect_timeout(CONNECT_TIMEOUT)
           .with_timeout(REQUEST_TIMEOUT),
       )
@@ -170,7 +175,11 @@ impl ObjectFileStorage {
       .put_multipart(&location)
       .await
       .map_err(|e| map_error(key, e))?;
-    let mut writer = WriteMultipart::new_with_chunk_size(upload, STORAGE_CHUNK_SIZE);
+    let upload = QuietAbort {
+      upload,
+      key: key.to_string(),
+    };
+    let mut writer = WriteMultipart::new_with_chunk_size(Box::new(upload), STORAGE_CHUNK_SIZE);
 
     match write_parts(&mut writer, reader, key).await {
       Ok(size) => {
@@ -178,9 +187,8 @@ impl ObjectFileStorage {
         Ok(size)
       }
       Err(err) => {
-        if let Err(abort_err) = writer.abort().await {
-          warn!(key, error = %abort_err, "failed aborting multipart upload");
-        }
+        // Never fails, see `QuietAbort`
+        let _ = writer.abort().await;
         Err(err)
       }
     }
@@ -201,6 +209,35 @@ impl ObjectFileStorage {
       .boxed();
 
     Ok(ObjectReader { size, stream })
+  }
+}
+
+/// Logs a failed abort instead of returning it. `WriteMultipart::finish` aborts after an error and
+/// returns the abort's error if that fails too. Garage has already aborted an upload it rejected for
+/// the quota, so the 404 from the second abort would hide that storage is full
+#[derive(Debug)]
+struct QuietAbort {
+  upload: Box<dyn MultipartUpload>,
+  key: String,
+}
+
+#[async_trait]
+impl MultipartUpload for QuietAbort {
+  fn put_part(&mut self, data: PutPayload) -> UploadPart {
+    self.upload.put_part(data)
+  }
+
+  async fn complete(&mut self) -> object_store::Result<PutResult> {
+    self.upload.complete().await
+  }
+
+  async fn abort(&mut self) -> object_store::Result<()> {
+    match self.upload.abort().await {
+      Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+      Err(err) => warn!(key = %self.key, error = %err, "failed aborting multipart upload"),
+    }
+
+    Ok(())
   }
 }
 
@@ -298,9 +335,12 @@ impl FileStorage for ObjectFileStorage {
   }
 
   async fn check(&self) -> Result<(), StorageError> {
-    match self.read(HEALTHCHECK_KEY).await {
-      Ok(_) | Err(StorageError::NotFound(_)) => Ok(()),
-      Err(err) => Err(err),
+    match timeout(CHECK_TIMEOUT, self.read(HEALTHCHECK_KEY)).await {
+      Ok(Ok(_) | Err(StorageError::NotFound(_))) => Ok(()),
+      Ok(Err(err)) => Err(err),
+      Err(_) => Err(StorageError::Unavailable(format!(
+        "No answer within {CHECK_TIMEOUT:?}"
+      ))),
     }
   }
 }
@@ -333,8 +373,8 @@ fn parse_key(key: &str) -> Result<ObjectPath, StorageError> {
   ObjectPath::parse(key).map_err(|e| StorageError::Other(format!("Invalid key: {e}")))
 }
 
-/// Sorts an `object_store` error into the storage error kinds. How Garage reports a full bucket
-/// is confirmed in ticket 04; until then any quota message or a 507 counts as full
+/// Sorts an `object_store` error into the storage error kinds. Garage reports a full bucket as a 403
+/// with "Bucket size quota is reached" in the body; a 507 counts as full too
 fn map_error(key: &str, err: object_store::Error) -> StorageError {
   if let object_store::Error::NotFound { .. } = err {
     return StorageError::NotFound(key.to_string());

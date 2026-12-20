@@ -1,0 +1,24 @@
+# Single-node Garage, used by docker-compose.dev.yml and docker-compose.prod.yml.
+# No secrets here: the RPC secret and the access key come from environment variables.
+# Garage reads this file at startup only; recreate the container after a change.
+
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "sqlite"
+
+# One node holds the only copy, so writes are flushed to disk before they are confirmed
+replication_factor = 1
+metadata_fsync = true
+data_fsync = true
+metadata_auto_snapshot_interval = "6h"
+
+# Loopback only: used by the garage CLI inside the container (healthcheck, garage-setup)
+rpc_bind_addr = "127.0.0.1:3901"
+rpc_public_addr = "127.0.0.1:3901"
+
+# Must match BACKEND_STORAGE_REGION
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "[::]:3900"
+
+# No [admin] and [s3_web] sections: the admin API, its web UI and website hosting stay off
