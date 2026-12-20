@@ -16,8 +16,8 @@ mod test_jobs_repository {
   use video_processing_server::features::jobs::repository::{JobRepository, PostgresJobRepository};
 
   use crate::common::repositories::{
-    FIRST_EMAIL, SECOND_EMAIL, constraint, count_files, count_logs, create_job, guest, new_file,
-    user,
+    FIRST_EMAIL, SECOND_EMAIL, UNLIMITED, constraint, count_files, count_logs, create_job, guest,
+    new_file, user,
   };
 
   fn transition(from: JobStatus, to: JobStatus) -> StatusTransition {
@@ -223,7 +223,7 @@ mod test_jobs_repository {
       )
       .await?;
     files
-      .create(&owner, new_file(job.id, FileKind::Source))
+      .reserve(&owner, new_file(job.id, FileKind::Source), &UNLIMITED)
       .await?;
 
     assert!(jobs.delete(&owner, job.id).await?);
@@ -241,7 +241,7 @@ mod test_jobs_repository {
     let owner = user(&pool, FIRST_EMAIL).await;
     let job = create_job(&jobs, &owner).await;
     files
-      .create(&owner, new_file(job.id, FileKind::Source))
+      .reserve(&owner, new_file(job.id, FileKind::Source), &UNLIMITED)
       .await?;
     let guest_job = create_job(&jobs, &guest()).await;
 

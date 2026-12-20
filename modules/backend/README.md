@@ -135,6 +135,9 @@ Key variables:
 | `BACKEND_STORAGE_ENDPOINT`, `BACKEND_STORAGE_REGION`                    | S3 storage URL and region (default `http://localhost:3900`, `garage`)   |
 | `BACKEND_STORAGE_BUCKET`                                                | storage bucket (default `videos`)                                       |
 | `BACKEND_STORAGE_ACCESS_KEY_ID`, `BACKEND_STORAGE_SECRET_ACCESS_KEY`    | storage credentials (required; redacted in `Debug` output)              |
+| `BACKEND_STORAGE_USER_LIMIT_BYTES`                                      | storage per user in bytes (default 100 MB)                              |
+| `BACKEND_STORAGE_GUEST_LIMIT_BYTES`                                     | storage per guest in bytes (default 20 MB)                              |
+| `BACKEND_STORAGE_GUEST_TOTAL_LIMIT_BYTES`                               | storage for all guests together in bytes (default 1 GB)                 |
 | `GARAGE_RPC_SECRET`                                                     | Garage container only: RPC secret (required by Docker Compose)          |
 | `STORAGE_TOTAL_LIMIT_BYTES`                                             | Garage container only: limit for all files in bytes (default 5 GB)      |
 | `SENTRY_DSN`                                                            | Sentry DSN (required)                                                   |
@@ -154,6 +157,19 @@ ownership in Postgres before calling it.
 
 Storage errors map to responses as: not found → 404 (`File not found`, the key isn't shown), full → 507, unavailable →
 503, other → 500.
+
+#### Quotas
+
+`FileService` (`src/features/files/service.rs`) is the only way to store a file. It reserves the space in Postgres,
+uploads the object, then confirms the reservation, or removes it if the upload fails. Reservations count towards the
+limits and are made under advisory locks (`src/features/jobs/locks.rs`), so parallel uploads can't exceed them. No lock is
+held during the upload.
+
+| Limit                                                     | Response | What the message suggests              |
+|-----------------------------------------------------------|----------|----------------------------------------|
+| per user or guest                                         | 409      | delete files                           |
+| all guests together                                       | 409      | sign in or try again later             |
+| everything, `STORAGE_TOTAL_LIMIT_BYTES` (Garage enforces) | 507      | try again later, not the user's fault  |
 
 #### Garage
 

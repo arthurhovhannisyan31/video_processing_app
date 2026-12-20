@@ -13,7 +13,8 @@ mod test_files_repository {
   use video_processing_server::features::jobs::repository::PostgresJobRepository;
 
   use crate::common::repositories::{
-    FIRST_EMAIL, SECOND_EMAIL, constraint, count_files, create_job, guest, new_file, user,
+    FIRST_EMAIL, SECOND_EMAIL, UNLIMITED, constraint, count_files, create_job, guest, new_file,
+    user,
   };
 
   #[sqlx::test(fixtures("create_user", "create_second_user"))]
@@ -25,7 +26,7 @@ mod test_files_repository {
     let job = create_job(&jobs, &owner).await;
 
     let file = files
-      .create(&owner, new_file(job.id, FileKind::Source))
+      .reserve(&owner, new_file(job.id, FileKind::Source), &UNLIMITED)
       .await?
       .unwrap();
     assert_eq!(file.owner, owner);
@@ -58,20 +59,20 @@ mod test_files_repository {
     let other_guest = guest();
     assert_eq!(
       files
-        .create(&other_user, new_file(job.id, FileKind::Source))
+        .reserve(&other_user, new_file(job.id, FileKind::Source), &UNLIMITED)
         .await?,
       None
     );
     assert_eq!(
       files
-        .create(&other_guest, new_file(job.id, FileKind::Source))
+        .reserve(&other_guest, new_file(job.id, FileKind::Source), &UNLIMITED)
         .await?,
       None
     );
     assert_eq!(count_files(&pool, job.id).await, 0);
 
     let file = files
-      .create(&owner, new_file(job.id, FileKind::Source))
+      .reserve(&owner, new_file(job.id, FileKind::Source), &UNLIMITED)
       .await?
       .unwrap();
     assert_eq!(file.owner, owner);
@@ -87,15 +88,15 @@ mod test_files_repository {
     let job = create_job(&jobs, &owner).await;
 
     files
-      .create(&owner, new_file(job.id, FileKind::Source))
+      .reserve(&owner, new_file(job.id, FileKind::Source), &UNLIMITED)
       .await?;
     let mut duplicate = new_file(job.id, FileKind::Source);
     duplicate.path = format!("jobs/{}/other.mp4", job.id);
-    let result = files.create(&owner, duplicate).await;
+    let result = files.reserve(&owner, duplicate, &UNLIMITED).await;
     assert!(matches!(result, Err(DomainError::FileAlreadyExists)));
 
     files
-      .create(&owner, new_file(job.id, FileKind::Output))
+      .reserve(&owner, new_file(job.id, FileKind::Output), &UNLIMITED)
       .await?;
     assert_eq!(count_files(&pool, job.id).await, 2);
 

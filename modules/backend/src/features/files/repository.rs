@@ -1,22 +1,26 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use tracing::error;
 use uuid::Uuid;
 
+use crate::core::app_config::QuotaConfig;
 use crate::core::error::DomainError;
 use crate::features::files::constants::FILES_JOB_KIND_CONSTRAINT;
 use crate::features::files::model::{FileId, FileKind, NewStoredFile, StoredFile};
+use crate::features::jobs::locks::{lock_guest_total, lock_owner};
 use crate::features::jobs::model::{JobId, Owner};
 
 #[async_trait]
 pub trait FileRepository: Send + Sync {
-  /// Inserts a reservation (`stored_at` unset) with the owner copied from the job.
-  /// Returns `None` when the job doesn't exist or doesn't belong to `owner`.
-  async fn create(
+  /// Inserts a reservation (`stored_at` unset) with the owner copied from the job, if it fits the
+  /// owner's limit and, for guests, the limit of all guests together. Parallel calls can't exceed
+  /// either limit. Returns `None` when the job doesn't exist or doesn't belong to `owner`.
+  async fn reserve(
     &self,
     owner: &Owner,
     file: NewStoredFile,
+    quota: &QuotaConfig,
   ) -> Result<Option<StoredFile>, DomainError>;
   /// Confirms a reservation once its object is stored. Returns `false` if the row is gone.
   async fn mark_stored(&self, id: FileId) -> Result<bool, DomainError>;
@@ -79,12 +83,31 @@ impl PostgresFileRepository {
 
 #[async_trait]
 impl FileRepository for PostgresFileRepository {
-  async fn create(
+  async fn reserve(
     &self,
     owner: &Owner,
     file: NewStoredFile,
+    quota: &QuotaConfig,
   ) -> Result<Option<StoredFile>, DomainError> {
     let (user_id, guest_session_id) = owner.columns();
+    let mut tx = self.pool.begin().await?;
+
+    // Each sum runs after its lock as a separate statement, so it sees what the previous holder
+    // committed
+    lock_owner(&mut tx, owner).await?;
+    let owner_limit = match owner {
+      Owner::User(_) => quota.user_limit,
+      Owner::Guest(_) => quota.guest_limit,
+    };
+    if file.size_bytes > owner_limit - owner_usage(&mut tx, owner).await? {
+      return Err(DomainError::OwnerQuotaExceeded);
+    }
+    if matches!(owner, Owner::Guest(_)) {
+      lock_guest_total(&mut tx).await?;
+      if file.size_bytes > quota.guest_total_limit - guest_total_usage(&mut tx).await? {
+        return Err(DomainError::GuestQuotaExceeded);
+      }
+    }
 
     let row = sqlx::query_as!(
       FileRow,
@@ -108,7 +131,7 @@ impl FileRepository for PostgresFileRepository {
       user_id,
       guest_session_id,
     )
-    .fetch_optional(&self.pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|err| {
       let constraint = err.as_database_error().and_then(|db| db.constraint());
@@ -118,6 +141,7 @@ impl FileRepository for PostgresFileRepository {
       error!(job_id = %file.job_id, error = %err, "Failed to create file");
       DomainError::SqlxError(err)
     })?;
+    tx.commit().await?;
 
     row.map(StoredFile::try_from).transpose()
   }
@@ -178,4 +202,43 @@ impl FileRepository for PostgresFileRepository {
 
     Ok(deleted.is_some())
   }
+}
+
+/// Bytes of all files of the owner that aren't deleted, reservations included
+async fn owner_usage(
+  tx: &mut Transaction<'_, Postgres>,
+  owner: &Owner,
+) -> Result<i64, DomainError> {
+  let (user_id, guest_session_id) = owner.columns();
+
+  let used = sqlx::query_scalar!(
+    r#"
+      SELECT COALESCE(SUM(size_bytes), 0)::BIGINT as "used!"
+      FROM files
+      WHERE (user_id = $1 OR guest_session_id = $2) AND deleted_at IS NULL
+    "#,
+    user_id,
+    guest_session_id,
+  )
+  .fetch_one(&mut **tx)
+  .await
+  .inspect_err(|err| error!(%owner, error = %err, "Failed to read storage usage"))?;
+
+  Ok(used)
+}
+
+/// Same as `owner_usage`, for all guests together
+async fn guest_total_usage(tx: &mut Transaction<'_, Postgres>) -> Result<i64, DomainError> {
+  let used = sqlx::query_scalar!(
+    r#"
+      SELECT COALESCE(SUM(size_bytes), 0)::BIGINT as "used!"
+      FROM files
+      WHERE guest_session_id IS NOT NULL AND deleted_at IS NULL
+    "#,
+  )
+  .fetch_one(&mut **tx)
+  .await
+  .inspect_err(|err| error!(error = %err, "Failed to read guest storage usage"))?;
+
+  Ok(used)
 }
