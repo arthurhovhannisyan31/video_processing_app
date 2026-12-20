@@ -14,6 +14,7 @@ Old files are removed automatically, and storage and database stay in step.
 - **Abandoned uploads:** set jobs `inspecting` for more than 15 minutes to `error` and log the failed step. A client disconnect stops the handler, so nothing else does this
 - **Stale reservations:** remove those older than 15 minutes, unless the job is `processing`
 - **Orphaned objects:** delete objects older than one hour that have no matching row, or whose row has `deleted_at` set
+- **Unfinished multipart uploads:** abort those older than one hour. A killed backend leaves them behind; they take disk space but Garage doesn't count them towards the total limit (see ticket 04)
 - Work in batches, log a summary of each run, and stop on shutdown
 
 ## Acceptance criteria

@@ -58,7 +58,7 @@ All routes are nested under `/api`.
 | Method | Path                    | Description                                                                 |
 |--------|-------------------------|-----------------------------------------------------------------------------|
 | GET    | `/health`               | Liveness check                                                              |
-| GET    | `/ready`                | Readiness check (verifies DB connectivity)                                  |
+| GET    | `/ready`                | Readiness check, `503` when the DB or file storage is down                  |
 | GET    | `/openapi`              | OpenAPI 3 spec (JSON)                                                       |
 | POST   | `/auth/login`           | Authenticate, returns user + JWT                                            |
 | POST   | `/auth/register`        | Create a user account, returns user + JWT (`201`)                           |
@@ -122,7 +122,7 @@ Key variables:
 | `BACKEND_JWT_SECRET`                                                    | JWT signing secret                                                      |
 | `BACKEND_CORS_ORIGINS`                                                  | allowed origins, comma-separated (CORS and Origin check)                |
 | `BACKEND_GUEST_RETENTION_HOURS`                                         | guest session cookie lifetime in hours, renewed on use (default 24)     |
-| `BACKEND_VIDEO_MAX_BODY_SIZE`                                           | max multipart upload size in bytes (default 100 MB)                     |
+| `BACKEND_VIDEO_MAX_BODY_SIZE`                                           | max multipart upload size in bytes (default 5 MB)                       |
 | `BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC` / `BACKEND_VIDEO_RATE_LIMIT_SIZE` | video rate limiter period/burst, production only (default 60 / 100)     |
 | `BACKEND_VIDEO_INSPECT_TIMEOUT` / `BACKEND_VIDEO_PROCESS_TIMEOUT`       | `ffprobe`/`ffmpeg` timeouts in seconds (default 20 / 300)               |
 | `BACKEND_VIDEO_FFMPEG_THREADS`                                          | encoder threads per ffmpeg job (default: available CPUs / cgroup quota) |
@@ -135,6 +135,8 @@ Key variables:
 | `BACKEND_STORAGE_ENDPOINT`, `BACKEND_STORAGE_REGION`                    | S3 storage URL and region (default `http://localhost:3900`, `garage`)   |
 | `BACKEND_STORAGE_BUCKET`                                                | storage bucket (default `videos`)                                       |
 | `BACKEND_STORAGE_ACCESS_KEY_ID`, `BACKEND_STORAGE_SECRET_ACCESS_KEY`    | storage credentials (required; redacted in `Debug` output)              |
+| `GARAGE_RPC_SECRET`                                                     | Garage container only: RPC secret (required by Docker Compose)          |
+| `STORAGE_TOTAL_LIMIT_BYTES`                                             | Garage container only: limit for all files in bytes (default 5 GB)      |
 | `SENTRY_DSN`                                                            | Sentry DSN (required)                                                   |
 | `IS_PRODUCTION`                                                         | toggles production-only behavior (rate limiting, secure cookies)        |
 
@@ -152,6 +154,40 @@ ownership in Postgres before calling it.
 
 Storage errors map to responses as: not found → 404 (`File not found`, the key isn't shown), full → 507, unavailable →
 503, other → 500.
+
+#### Garage
+
+Both compose files run a single [Garage](https://garagehq.deuxfleurs.fr/) node configured by
+[`configs/garage/garage.toml`](../../configs/garage/garage.toml). On start it creates its layout, access key and bucket
+if they are missing; then the one-shot `garage-setup` service sets the bucket quota to `STORAGE_TOTAL_LIMIT_BYTES`. Both
+are safe to repeat and run on every deploy. Files and settings live in the `garage_data` and `garage_meta` volumes. Don't
+change Garage's cluster layout: on a single node that can stop it from freeing disk space
+([issue 1590](https://git.deuxfleurs.fr/Deuxfleurs/garage/issues/1590)).
+
+**Backend outside Docker.** Put the same `BACKEND_STORAGE_ACCESS_KEY_ID` and `BACKEND_STORAGE_SECRET_ACCESS_KEY` in
+`.env` and `.env.container`, leave the other `BACKEND_STORAGE_*` variables empty in `.env`, and start only Garage:
+
+```sh
+docker compose -f docker-compose.dev.yml --env-file .env.container up -d garage-setup
+make backend
+```
+
+**Replacing the access key.** Set a new id *and* a new secret, then redeploy. Garage refuses to start if a known id comes
+with another secret. Afterwards remove the old key: `docker exec app_garage /garage key delete --yes <old id>`.
+
+**Storage is full.** Uploads get a 507 and the backend logs `Storage is full`. On the host:
+
+```sh
+docker exec app_garage /garage bucket info videos   # size, quota, unfinished uploads
+docker exec app_garage /garage stats                # free disk space
+df -h /var/lib/docker
+```
+
+1. Unfinished uploads take disk space but don't count towards the limit. Remove them with
+   `docker exec app_garage /garage bucket cleanup-incomplete-uploads --older-than 1d videos`.
+2. Delete files through the app, never in the volume. Disk space is freed some minutes after the objects are deleted.
+3. Or raise `STORAGE_TOTAL_LIMIT_BYTES` (GitHub variable in production) and redeploy. Check free disk first: Postgres uses
+   the same disk, and parallel uploads can exceed the limit by the size of the uploads in flight.
 
 ## Running locally
 
@@ -180,7 +216,7 @@ file starts it; its web UI is at http://localhost:8025. When running the server 
 Run from the repo root via `make`, or `cd modules/backend` and use `cargo` directly:
 
 ```sh
-make dev               # docker compose dev stack (Postgres, backend, Mailpit, nginx)
+make run               # docker compose dev stack (Postgres, Garage, backend, Mailpit, nginx)
 make backend           # cargo run
 make check             # cargo clippy --all-features --all-targets
 make format            # cargo fmt

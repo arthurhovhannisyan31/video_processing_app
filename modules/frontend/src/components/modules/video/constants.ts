@@ -1,6 +1,6 @@
 import type { ProcessVideoPayload } from "generated/client";
 
-export const DEFAULT_MAX_BODY_SIZE: number = 10 * 1024 * 1024;
+export const DEFAULT_MAX_BODY_SIZE: number = 5 * 1024 * 1024;
 export const WS_RECONNECT_TIMEOUT_TIME = 4000;
 export const WS_RECONNECT_ATTEMPTS = 4;
 export const MAX_FILES_COUNT = 3;

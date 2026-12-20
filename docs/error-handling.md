@@ -131,11 +131,15 @@ File storage failures (`core/storage.rs`), returned by every `FileStorage` metho
 | Variant            | Raised when                                              | Maps to                                       |
 |--------------------|----------------------------------------------------------|-----------------------------------------------|
 | `NotFound(key)`    | the key doesn't exist                                    | `NotFound("File not found")` (404)            |
-| `Full(msg)`        | the bucket quota is reached (507 or a quota message)     | `InsufficientStorage` (507)                   |
+| `Full(msg)`        | the bucket quota is reached (403 with a quota message)   | `InsufficientStorage` (507)                   |
 | `Unavailable(msg)` | connection failure, timeout, 5xx or 429 from storage     | `ServiceUnavailable` (503)                    |
 | `Other(msg)`       | invalid key or range, local file IO, anything else       | `Internal` (500)                              |
 
-How Garage reports a full bucket is confirmed in ticket 04 (`docs/file-storage-and-jobs/tickets/04-garage-deployment.md`).
+Garage reports a full bucket as a 403 with `Bucket size quota is reached` when the upload completes, and drops the
+upload itself. `map_error` recognises the message (a 507 counts as full too); `QuietAbort` keeps the failed second abort
+from replacing the error. `check()` gives up after 2 seconds with `Unavailable`.
+
+`GET /api/ready` turns every storage error into `ServiceUnavailable` (503).
 
 ## `StartupError`
 

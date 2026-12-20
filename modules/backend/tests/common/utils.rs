@@ -13,7 +13,7 @@ use video_processing_server::core::email::MockEmailSender;
 use video_processing_server::core::error::ServerError;
 use video_processing_server::core::jwt::{Claims, JwtService};
 use video_processing_server::core::session::build_session_store;
-use video_processing_server::core::storage::ObjectFileStorage;
+use video_processing_server::core::storage::{FileStorage, ObjectFileStorage};
 use video_processing_server::features::auth::dto::{AuthRequest, AuthResponse};
 use video_processing_server::features::auth::repository::PostgresUserRepository;
 use video_processing_server::features::auth::service::{AuthService, PasswordResetConfig};
@@ -46,6 +46,27 @@ pub async fn setup_server(pool: PgPool) -> Result<TestServer, ServerError> {
 pub async fn setup_router_with_email(
   pool: PgPool,
 ) -> Result<(Router, MockEmailSender), ServerError> {
+  build_test_router(pool, Arc::new(ObjectFileStorage::in_memory())).await
+}
+
+/// Same as `setup_router`, with the given file storage instead of the in-memory one
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_router_with_storage(
+  pool: PgPool,
+  storage: Arc<dyn FileStorage>,
+) -> Result<Router, ServerError> {
+  let (router, _) = build_test_router(pool, storage).await?;
+
+  Ok(router)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+async fn build_test_router(
+  pool: PgPool,
+  storage: Arc<dyn FileStorage>,
+) -> Result<(Router, MockEmailSender), ServerError> {
   let app_config = AppConfig::from_env()?;
   let session_store = build_session_store(pool.clone(), &app_config).await?;
 
@@ -74,7 +95,7 @@ pub async fn setup_router_with_email(
       db_pool: pool,
       rate_limiters: Arc::new(Mutex::new(vec![])),
     }),
-    storage: Arc::new(ObjectFileStorage::in_memory()),
+    storage,
   };
 
   Ok((build_router(app_state, session_store)?, email_sender))

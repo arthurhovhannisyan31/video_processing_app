@@ -11,6 +11,7 @@ use utoipa::OpenApi;
 use crate::core::app_state::AppState;
 use crate::core::error::ApplicationError;
 use crate::core::openapi::OpenApiSpec;
+use crate::core::storage::FileStorage;
 use crate::features::system::state::SystemState;
 use crate::router::routes;
 
@@ -36,12 +37,23 @@ async fn health() -> Json<Value> {
 #[utoipa::path(
   get,
   path = routes::READY,
-  responses((status = OK, body = Value))
+  responses(
+    (status = OK, body = Value),
+    (status = SERVICE_UNAVAILABLE, description = "Database or file storage is down"),
+  )
 )]
-async fn ready(State(system_state): State<Arc<SystemState>>) -> Result<(), ApplicationError> {
+async fn ready(
+  State(system_state): State<Arc<SystemState>>,
+  State(storage): State<Arc<dyn FileStorage>>,
+) -> Result<(), ApplicationError> {
   system_state
     .db_pool
     .acquire()
+    .await
+    .map_err(|err| ApplicationError::ServiceUnavailable(err.to_string()))?;
+  // Any storage error, e.g. rejected credentials, means files can't be served
+  storage
+    .check()
     .await
     .map_err(|err| ApplicationError::ServiceUnavailable(err.to_string()))?;
 

@@ -1,4 +1,4 @@
-pub const VIDEO_MAX_BODY_SIZE: usize = 100 * 1024 * 1024;
+pub const VIDEO_MAX_BODY_SIZE: usize = 5 * 1024 * 1024;
 pub const VIDEO_INSPECT_TIMEOUT: u32 = 20;
 pub const VIDEO_PROCESS_TIMEOUT: u32 = 300;
 // Max ffmpeg jobs running at once, extra jobs wait for a free slot

@@ -29,6 +29,57 @@ services:
         hard: 65536
     restart: unless-stopped
   #================================================
+  garage:
+    container_name: app_garage
+    image: dxflrs/garage:v2.6.0
+    # No published port: only reachable from the compose network
+    # Creates the layout, access key and bucket on first start, keeps them afterwards
+    command: [ "/garage", "server", "--single-node", "--default-bucket" ]
+    environment:
+      - GARAGE_RPC_SECRET=${GARAGE_RPC_SECRET:?set GARAGE_RPC_SECRET, see .env.template}
+      - GARAGE_DEFAULT_ACCESS_KEY=${BACKEND_STORAGE_ACCESS_KEY_ID:?set BACKEND_STORAGE_ACCESS_KEY_ID, see .env.template}
+      - GARAGE_DEFAULT_SECRET_KEY=${BACKEND_STORAGE_SECRET_ACCESS_KEY:?set BACKEND_STORAGE_SECRET_ACCESS_KEY, see .env.template}
+      - GARAGE_DEFAULT_BUCKET=${BACKEND_STORAGE_BUCKET:-videos}
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
+    healthcheck:
+      test: [ "CMD", "/garage", "health", "--quiet" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
+          pids: 200
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+  #================================================
+  # One-shot: applies the total storage limit. Safe to run any number of times
+  garage-setup:
+    container_name: app_garage_setup
+    image: dxflrs/garage:v2.6.0
+    command: [ "/garage", "bucket", "set-quotas", "${BACKEND_STORAGE_BUCKET:-videos}", "--max-size", "${STORAGE_TOTAL_LIMIT_BYTES:-5368709120}" ]
+    # The garage CLI talks to the server over its loopback RPC port
+    network_mode: service:garage
+    depends_on:
+      garage:
+        condition: service_healthy
+    environment:
+      - GARAGE_RPC_SECRET=${GARAGE_RPC_SECRET:?set GARAGE_RPC_SECRET, see .env.template}
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta:ro
+    restart: "no"
+  #================================================
   backend:
     container_name: app_server
     image: arthurhovhannisyan31/video-processing-app:${IMAGE_TAG:-latest}
@@ -38,8 +89,16 @@ services:
       db:
         condition: service_healthy
         restart: true
+      garage:
+        condition: service_healthy
+      garage-setup:
+        condition: service_completed_successfully
     environment:
       - CONTAINER=true
+      # Garage inside this stack; these win over env_file
+      - BACKEND_STORAGE_ENDPOINT=http://garage:3900
+      - BACKEND_STORAGE_REGION=garage
+      - BACKEND_STORAGE_BUCKET=${BACKEND_STORAGE_BUCKET:-videos}
       - IS_PRODUCTION=true
     healthcheck:
       test: [ "CMD-SHELL", "./backend-healthcheck.sh" ]
@@ -100,3 +159,5 @@ volumes:
   certbot-var:
   webroot:
   pg_data:
+  garage_meta:
+  garage_data:
