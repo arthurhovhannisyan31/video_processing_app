@@ -73,7 +73,6 @@ impl TryFrom<FfprobeOutput> for MediaMetadata {
     ))?;
 
     let mut media_metadata = Self {
-      path: format.filename,
       duration_seconds: format.duration,
       file_size_bytes: format.size,
       video_streams: vec![],
@@ -113,6 +112,7 @@ impl TryFrom<FfprobeOutput> for MediaMetadata {
 
 #[derive(Debug, Default)]
 pub struct ReadFileMeta {
+  /// As sent by the client; never use it in paths or object keys
   pub file_name: String,
   pub local_path: String,
 }

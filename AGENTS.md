@@ -67,8 +67,10 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
   `access_token` cookie) and rejects tokens issued before `password_changed_at`. Password reset emails go via SMTP (`core/email.rs`; falls back to Mailpit at
   `mailpit:1025` when `BACKEND_SMTP_HOST` is empty — set `localhost` when running outside Docker).
 - Video flow (`features/video/service.rs`): uploads are written to a `TempDir`, `ffprobe`/`ffmpeg` run as child
-  processes with timeouts. `/video/inspect` caches metadata in an in-memory `mini_moka` cache keyed by
-  hash (file name + owner); `/video/jobs` reuses that cache for the duration used in progress reporting (runs
+  processes with timeouts. `/video/inspect` creates a job (`inspecting` → `ready`, or `error` with a reason
+  that is safe to show), stores the upload through `FileService` and also caches its metadata in an in-memory
+  `mini_moka` cache keyed by hash (file name + owner); the client's file name is only ever shown, never used in
+  paths or keys. `/video/jobs` reuses that cache for the duration used in progress reporting (runs
   `ffprobe` itself on a miss), streams the processed file back, and pushes progress to the owner's WebSocket
   (`/video/ws`) via an
   `mpsc` channel stored in `connections_map`. The `Owner` is what links inspect, job and WebSocket.

@@ -18,7 +18,10 @@ pub trait JobRepository: Send + Sync {
   /// log row. Returns `false`, writing nothing, when the job is gone or in another status.
   /// Not scoped by owner: callers check ownership first, workers have none.
   async fn transition(&self, id: JobId, transition: StatusTransition) -> Result<bool, DomainError>;
-  async fn add_log(&self, id: JobId, log: NewJobLog) -> Result<JobLog, DomainError>;
+  /// Saves the name shown to the user. Returns `false` when the job is gone.
+  async fn set_file_name(&self, id: JobId, file_name: &str) -> Result<bool, DomainError>;
+  /// Writes the logs in order, all or none. Fails with `JobNotFound` when the job is gone.
+  async fn add_logs(&self, id: JobId, logs: &[NewJobLog]) -> Result<Vec<JobLog>, DomainError>;
   /// Logs of the job, oldest first; empty when the job doesn't belong to `owner`
   async fn list_logs(&self, owner: &Owner, id: JobId) -> Result<Vec<JobLog>, DomainError>;
   /// Deletes the job with its files and logs. Returns `false` if there was nothing to delete.
@@ -161,12 +164,28 @@ impl JobRepository for PostgresJobRepository {
     Ok(true)
   }
 
-  async fn add_log(&self, id: JobId, log: NewJobLog) -> Result<JobLog, DomainError> {
+  async fn set_file_name(&self, id: JobId, file_name: &str) -> Result<bool, DomainError> {
+    let updated = sqlx::query_scalar!(
+      r#"UPDATE jobs SET file_name = $1 WHERE id = $2 RETURNING id as "id: JobId""#,
+      file_name,
+      id as _,
+    )
+    .fetch_optional(&self.pool)
+    .await
+    .inspect_err(|err| error!(job_id = %id, error = %err, "Failed to save job file name"))?;
+
+    Ok(updated.is_some())
+  }
+
+  async fn add_logs(&self, id: JobId, logs: &[NewJobLog]) -> Result<Vec<JobLog>, DomainError> {
+    let mut rows = Vec::with_capacity(logs.len());
     let mut tx = self.pool.begin().await?;
-    let row = insert_log(&mut tx, id, &log).await?;
+    for log in logs {
+      rows.push(insert_log(&mut tx, id, log).await?);
+    }
     tx.commit().await?;
 
-    Ok(row)
+    Ok(rows)
   }
 
   async fn list_logs(&self, owner: &Owner, id: JobId) -> Result<Vec<JobLog>, DomainError> {
@@ -235,7 +254,16 @@ async fn insert_log(
   )
   .fetch_one(&mut **tx)
   .await
-  .inspect_err(|err| error!(job_id = %id, error = %err, "Failed to write job log"))?;
+  .map_err(|err| {
+    let is_job_missing = err
+      .as_database_error()
+      .is_some_and(|db| db.is_foreign_key_violation());
+    if is_job_missing {
+      return DomainError::JobNotFound;
+    }
+    error!(job_id = %id, error = %err, "Failed to write job log");
+    DomainError::SqlxError(err)
+  })?;
 
   Ok(row)
 }

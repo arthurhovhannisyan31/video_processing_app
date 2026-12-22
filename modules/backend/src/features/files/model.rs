@@ -23,6 +23,11 @@ text_enum!(FileKind {
   Output => "output",
 });
 
+/// Key of a job's object in storage. It never contains anything the user sent
+pub fn object_key(job_id: JobId, kind: FileKind, extension: &str) -> String {
+  format!("jobs/{job_id}/{kind}.{extension}")
+}
+
 /// A `files` row. While `stored_at` is `None` it is only a quota reservation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredFile {

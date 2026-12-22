@@ -71,9 +71,9 @@ mod test_jobs_repository {
     assert_eq!(repo.find(&first_user, JobId(Uuid::new_v4())).await?, None);
 
     repo
-      .add_log(
+      .add_logs(
         user_job.id,
-        NewJobLog::new(JobType::Inspection, JobProgress::Start),
+        &[NewJobLog::new(JobType::Inspection, JobProgress::Start)],
       )
       .await?;
     assert!(repo.list_logs(&second_user, user_job.id).await?.is_empty());
@@ -83,6 +83,28 @@ mod test_jobs_repository {
     assert!(!repo.delete(&first_guest, user_job.id).await?);
     assert!(!repo.delete(&second_guest, guest_job.id).await?);
     assert!(repo.find(&first_user, user_job.id).await?.is_some());
+
+    Ok(())
+  }
+
+  #[sqlx::test]
+  async fn test_file_name_and_logs_of_missing_job(pool: PgPool) -> Result<(), DomainError> {
+    let repo = PostgresJobRepository::new(pool.clone());
+    let owner = guest();
+    let job = create_job(&repo, &owner).await;
+    let log = NewJobLog::new(JobType::Inspection, JobProgress::Finish);
+
+    assert!(repo.set_file_name(job.id, "video.mp4").await?);
+    let saved = repo.find(&owner, job.id).await?.unwrap();
+    assert_eq!(saved.file_name.as_deref(), Some("video.mp4"));
+
+    assert!(repo.delete(&owner, job.id).await?);
+    assert!(!repo.set_file_name(job.id, "video.mp4").await?);
+    let result = repo.add_logs(job.id, &[log]).await;
+    assert!(
+      matches!(result, Err(DomainError::JobNotFound)),
+      "{result:?}"
+    );
 
     Ok(())
   }

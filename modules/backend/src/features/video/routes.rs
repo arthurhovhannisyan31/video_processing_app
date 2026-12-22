@@ -7,7 +7,6 @@ use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::{any, post};
 use axum::{Json, Router};
-use serde_json::json;
 use tower_governor::GovernorLayer;
 use tower_governor::key_extractor::SmartIpKeyExtractor;
 use tracing::error;
@@ -26,9 +25,11 @@ use crate::features::video::state::VideoState;
 use crate::router::routes;
 
 pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerError> {
+  // Only for the POST routes, the others take no body
+  let body_limit = DefaultBodyLimit::max(app_state.app_config.video.max_body_size);
   let mut router = Router::new()
-    .route(routes::VIDEO_INSPECT, post(inspect_video))
-    .route(routes::VIDEO_JOBS, post(process_video))
+    .route(routes::VIDEO_INSPECT, post(inspect_video).layer(body_limit))
+    .route(routes::VIDEO_JOBS, post(process_video).layer(body_limit))
     .route(routes::VIDEO_WEB_SOCKET, any(websocket_handler));
 
   if app_state.app_config.is_production {
@@ -51,17 +52,14 @@ pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerE
   // Added after the rate limiter so that it runs first: an invalid token gets 401, not 429
   router = router.layer(from_fn_with_state(app_state.clone(), resolve_owner));
 
-  router = router.layer(DefaultBodyLimit::max(
-    app_state.app_config.video.max_body_size,
-  ));
-
   Ok(router)
 }
 
 #[utoipa::path(
   post,
   path = routes::VIDEO_INSPECT,
-  description = "Inspects an uploaded video. Open to signed-in users and guests.",
+  description = "Creates a job for an uploaded video, inspects it and stores it as the job's source \
+file. A failed upload leaves a job in `error` with the reason. Open to signed-in users and guests.",
   security(
     ("bearer_auth" = []),
     ("access_token_cookie" = []),
@@ -73,13 +71,17 @@ pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerE
       content_type = "multipart/form-data"
   ),
   responses(
-    (status = OK, description = "Media metadata", body = VideoInspectionResponse),
+    (status = OK, description = "Media metadata and the ids of the new job and its source file", body = VideoInspectionResponse),
     (status = BAD_REQUEST, description = "Invalid form data or unsupported file", body = ErrorBody),
     (status = UNAUTHORIZED, description = "JWT is invalid, expired or issued before the last password change"),
     (status = FORBIDDEN, description = "Cookie-authenticated request from a missing or disallowed Origin"),
+    (status = NOT_FOUND, description = "Job was deleted during the upload", body = ErrorBody),
+    (status = CONFLICT, description = "Storage limit of the owner or of all guests is reached", body = ErrorBody),
     (status = PAYLOAD_TOO_LARGE, description = "Request body exceeds the configured size limit"),
     (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded (production only)"),
-    (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = ErrorBody)
+    (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = ErrorBody),
+    (status = SERVICE_UNAVAILABLE, description = "File storage is unavailable"),
+    (status = INSUFFICIENT_STORAGE, description = "The whole service is out of storage space", body = ErrorBody)
   )
 )]
 pub async fn inspect_video(
@@ -88,12 +90,12 @@ pub async fn inspect_video(
   owner: Owner,
   media_data: Multipart,
 ) -> Result<impl IntoResponse, ApplicationError> {
-  let media_meta_data = video_state
+  let response = video_state
     .video_service
     .inspect(media_data, &owner, app_config.video.inspect_timeout)
     .await?;
 
-  Ok(Json(json!(VideoInspectionResponse::from(media_meta_data))))
+  Ok(Json(response))
 }
 
 #[utoipa::path(
