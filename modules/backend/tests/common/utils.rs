@@ -20,6 +20,7 @@ use video_processing_server::features::auth::service::{AuthService, PasswordRese
 use video_processing_server::features::auth::state::AuthState;
 use video_processing_server::features::files::repository::PostgresFileRepository;
 use video_processing_server::features::files::service::FileService;
+use video_processing_server::features::files::state::FileState;
 use video_processing_server::features::jobs::model::Owner;
 use video_processing_server::features::jobs::repository::PostgresJobRepository;
 use video_processing_server::features::jobs::service::JobService;
@@ -89,7 +90,11 @@ async fn build_test_router(
   );
   let jobs_repo = Arc::new(PostgresJobRepository::new(pool.clone()));
   let files_repo = Arc::new(PostgresFileRepository::new(pool.clone()));
-  let file_service = FileService::new(files_repo.clone(), storage.clone(), app_config.quota);
+  let file_service = Arc::new(FileService::new(
+    files_repo.clone(),
+    storage.clone(),
+    app_config.quota,
+  ));
   let app_state = AppState {
     auth_state: Arc::new(AuthState {
       auth_service,
@@ -99,9 +104,10 @@ async fn build_test_router(
       video_service: VideoService::new(
         app_config.video.max_concurrent_jobs,
         jobs_repo.clone(),
-        file_service,
+        file_service.clone(),
       ),
     }),
+    file_state: Arc::new(FileState { file_service }),
     job_state: Arc::new(JobState {
       job_service: JobService::new(jobs_repo, files_repo, app_config.guest_retention),
     }),

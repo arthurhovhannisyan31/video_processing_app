@@ -25,6 +25,7 @@ It's a monorepo with a Rust API server and a Next.js web client:
 - **Inspect:** upload a video, read its streams, codecs, duration and size via `ffprobe`, and keep it as a job
 - **Process:** compress or convert with H.264 or VP9, output to MP4, MKV, MOV or WebM, with preset and quality options
 - **History:** list your jobs with their status, files and steps, as a user or a guest
+- **Preview and download:** play, seek in and download your stored files
 - **Live progress:** job progress is parsed from `ffmpeg` output and pushed to the browser over a WebSocket
 - **Accounts:** sign up, sign in, and reset a forgotten password by email
 

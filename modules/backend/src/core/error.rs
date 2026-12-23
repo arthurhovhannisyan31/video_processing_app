@@ -4,7 +4,7 @@ use std::num::{ParseFloatError, ParseIntError};
 
 use axum::Json;
 use axum::extract::multipart::MultipartError;
-use axum::http::{self, StatusCode};
+use axum::http::{self, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum_session::SessionError;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,11 @@ pub enum ApplicationError {
   NotFound(String),
   #[error("Conflict: {0}")]
   Conflict(String),
+  #[error("Gone: {0}")]
+  Gone(String),
+  /// `size` is the size of the whole file
+  #[error("Range is outside the file of {size} bytes")]
+  RangeNotSatisfiable { size: u64 },
   #[error("Internal server error: {0}")]
   Internal(String),
   #[error("Validation error")]
@@ -60,6 +65,13 @@ pub enum DomainError {
   UserAlreadyExists,
   #[error("Job already has a file of this kind")]
   FileAlreadyExists,
+  #[error("File not found")]
+  FileNotFound,
+  /// Shown to the user
+  #[error("The file has expired and was deleted")]
+  FileExpired,
+  #[error("The requested range is outside the file")]
+  RangeNotSatisfiable { size: u64 },
   #[error("Job not found")]
   JobNotFound,
   /// Shown to the user, like `GuestQuotaExceeded`
@@ -154,6 +166,17 @@ impl IntoResponse for ApplicationError {
       ApplicationError::Conflict(msg) => {
         (StatusCode::CONFLICT, Json(ErrorBody { message: msg })).into_response()
       }
+      ApplicationError::Gone(msg) => {
+        (StatusCode::GONE, Json(ErrorBody { message: msg })).into_response()
+      }
+      ApplicationError::RangeNotSatisfiable { size } => (
+        StatusCode::RANGE_NOT_SATISFIABLE,
+        [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+        Json(ErrorBody {
+          message: "The requested range is outside the file".to_string(),
+        }),
+      )
+        .into_response(),
       ApplicationError::Forbidden => StatusCode::FORBIDDEN.into_response(),
       ApplicationError::Internal(msg) => {
         error!(error = %msg, "internal error");
@@ -206,7 +229,11 @@ impl From<DomainError> for ApplicationError {
       DomainError::FileAlreadyExists => {
         ApplicationError::Conflict("Job already has a file of this kind".to_string())
       }
-      DomainError::JobNotFound => ApplicationError::NotFound(value.to_string()),
+      DomainError::FileNotFound | DomainError::JobNotFound => {
+        ApplicationError::NotFound(value.to_string())
+      }
+      DomainError::FileExpired => ApplicationError::Gone(value.to_string()),
+      DomainError::RangeNotSatisfiable { size } => ApplicationError::RangeNotSatisfiable { size },
       DomainError::OwnerQuotaExceeded | DomainError::GuestQuotaExceeded => {
         ApplicationError::Conflict(value.to_string())
       }

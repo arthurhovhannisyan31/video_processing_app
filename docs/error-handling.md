@@ -48,6 +48,8 @@ the system routes, and used as the result type in some integration tests.
 | `Forbidden`                    | 403    | empty                                                    |
 | `NotFound(msg)`                | 404    | `ErrorBody { msg }`                                      |
 | `Conflict(msg)`                | 409    | `ErrorBody { msg }`                                      |
+| `Gone(msg)`                    | 410    | `ErrorBody { msg }`                                      |
+| `RangeNotSatisfiable { size }` | 416    | `ErrorBody`, plus `Content-Range: bytes */<size>`        |
 | `Internal(msg)`                | 500    | `ErrorBody { "Internal server error" }`; `msg` is logged |
 | `ServiceUnavailable(msg)`      | 503    | empty; `msg` is logged                                   |
 | `InsufficientStorage(msg)`     | 507    | `ErrorBody` with a fixed "try again later" message       |
@@ -82,6 +84,9 @@ input errors keep their message, quota and storage-full errors their user messag
 | `UserAlreadyExists`  | `ApplicationError::Conflict`         |
 | `FileAlreadyExists`  | `ApplicationError::Conflict`         |
 | `JobNotFound`        | `ApplicationError::NotFound`         |
+| `FileNotFound`       | `ApplicationError::NotFound`         |
+| `FileExpired`        | `ApplicationError::Gone`             |
+| `RangeNotSatisfiable { size }` | `ApplicationError::RangeNotSatisfiable` |
 | `OwnerQuotaExceeded` | `ApplicationError::Conflict`         |
 | `GuestQuotaExceeded` | `ApplicationError::Conflict`         |
 | `UserNotFound(id)`   | `ApplicationError::NotFound`         |
@@ -149,7 +154,10 @@ File storage failures (`core/storage.rs`), returned by every `FileStorage` metho
 
 Garage reports a full bucket as a 403 with `Bucket size quota is reached` when the upload completes, and drops the
 upload itself. `map_error` recognises the message (a 507 counts as full too); `QuietAbort` keeps the failed second abort
-from replacing the error. `check()` gives up after 2 seconds with `Unavailable`.
+from replacing the error. Reads give up with `Unavailable` after waiting 30 seconds for storage. `check()` gives up after 2 seconds with `Unavailable`.
+
+`FileService::open` turns `NotFound` into `DomainError::Internal`: the database says the file is stored, so a missing
+object is our fault. An error after the response has started can only be logged, and the client sees a cut-off body.
 
 `GET /api/ready` turns every storage error into `ServiceUnavailable` (503).
 

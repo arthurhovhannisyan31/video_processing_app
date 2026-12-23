@@ -18,12 +18,12 @@ Users and guests can play, seek in and download their source and output files. B
 
 ## Acceptance criteria
 
-- [ ] Start, middle, end and open-ended ranges return the right bytes
-- [ ] A range outside the file returns 416; several ranges return the full file
-- [ ] A missing output, a reservation and another owner's file return 404
-- [ ] An expired file returns 410
-- [ ] A row whose object is missing returns 500 and is logged as an error
-- [ ] Video responses aren't compressed
+- [x] Start, middle, end and open-ended ranges return the right bytes
+- [x] A range outside the file returns 416; several ranges return the full file
+- [x] A missing output, a reservation and another owner's file return 404
+- [x] An expired file returns 410
+- [x] A row whose object is missing returns 500 and is logged as an error
+- [x] Video responses aren't compressed
 
 ## Tests
 

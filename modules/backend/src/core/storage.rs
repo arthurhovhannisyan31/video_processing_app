@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use axum::extract::FromRef;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
-use futures_util::stream::BoxStream;
+use futures_util::stream::{BoxStream, try_unfold};
 use futures_util::{StreamExt, TryStreamExt};
 use object_store::aws::AmazonS3Builder;
 use object_store::client::HttpError;
@@ -51,7 +51,11 @@ const HEALTHCHECK_KEY: &str = "healthcheck/probe";
 /// Shorter than the 3 s container healthcheck, so `/api/ready` answers before it gives up
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest request, except for reads: those last as long as the client takes to receive the file
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest wait for storage to start a read or to send more of it. The time a client takes between
+/// two chunks doesn't count, so a paused video doesn't break
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RETRIES: usize = 3;
 const RETRY_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -117,6 +121,9 @@ pub trait FileStorage: Send + Sync {
 
 pub struct ObjectFileStorage {
   store: Arc<dyn ObjectStore>,
+  /// Same bucket without a request timeout, for reads; `get` limits the waits itself. The client's
+  /// own read timeout doesn't fit, because it also runs while nobody asks for the next chunk
+  reads: Arc<dyn ObjectStore>,
 }
 
 /// Shows only the backend and bucket, never credentials
@@ -130,19 +137,28 @@ impl fmt::Debug for ObjectFileStorage {
 
 impl ObjectFileStorage {
   pub fn s3(config: &StorageConfig) -> Result<Self, ServerError> {
+    // Set here: `with_client_options` replaces what the builder's `with_allow_http` sets
+    let options = ClientOptions::new()
+      .with_allow_http(config.endpoint.starts_with("http://"))
+      .with_connect_timeout(CONNECT_TIMEOUT);
+
+    Ok(Self {
+      store: Self::s3_store(config, options.clone().with_timeout(REQUEST_TIMEOUT))?,
+      reads: Self::s3_store(config, options.with_timeout_disabled())?,
+    })
+  }
+
+  fn s3_store(
+    config: &StorageConfig,
+    options: ClientOptions,
+  ) -> Result<Arc<dyn ObjectStore>, ServerError> {
     let store = AmazonS3Builder::new()
       .with_endpoint(&config.endpoint)
       .with_region(&config.region)
       .with_bucket_name(&config.bucket)
       .with_access_key_id(&config.access_key_id)
       .with_secret_access_key(&config.secret_access_key)
-      .with_client_options(
-        // Set here: `with_client_options` replaces what the builder's `with_allow_http` sets
-        ClientOptions::new()
-          .with_allow_http(config.endpoint.starts_with("http://"))
-          .with_connect_timeout(CONNECT_TIMEOUT)
-          .with_timeout(REQUEST_TIMEOUT),
-      )
+      .with_client_options(options)
       .with_retry(RetryConfig {
         max_retries: MAX_RETRIES,
         retry_timeout: RETRY_TIMEOUT,
@@ -151,16 +167,17 @@ impl ObjectFileStorage {
       .build()
       .map_err(|e| StartupError::VarError(format!("Invalid storage configuration: {e}")))?;
 
-    Ok(Self {
-      store: Arc::new(store),
-    })
+    Ok(Arc::new(store))
   }
 
   /// Used by the test setup; the binary compiles its own module tree
   #[allow(dead_code)]
   pub fn in_memory() -> Self {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+
     Self {
-      store: Arc::new(InMemory::new()),
+      reads: store.clone(),
+      store,
     }
   }
 
@@ -196,10 +213,9 @@ impl ObjectFileStorage {
 
   async fn get(&self, key: &str, options: GetOptions) -> Result<ObjectReader, StorageError> {
     let location = parse_key(key)?;
-    let result = self
-      .store
-      .get_opts(&location, options)
+    let result = timeout(READ_TIMEOUT, self.reads.get_opts(&location, options))
       .await
+      .map_err(|_| read_timed_out())?
       .map_err(|e| map_error(key, e))?;
     let size = result.range.end - result.range.start;
     let owned_key = key.to_string();
@@ -208,8 +224,28 @@ impl ObjectFileStorage {
       .map_err(move |e| map_error(&owned_key, e))
       .boxed();
 
-    Ok(ObjectReader { size, stream })
+    Ok(ObjectReader {
+      size,
+      stream: limit_waits(stream, READ_TIMEOUT),
+    })
   }
+}
+
+/// Fails with `Unavailable` when `stream` takes longer than `limit` for one chunk. The clock only
+/// runs while a chunk is awaited
+fn limit_waits(stream: ByteStream, limit: Duration) -> ByteStream {
+  try_unfold(stream, move |mut stream| async move {
+    let chunk = timeout(limit, stream.try_next())
+      .await
+      .map_err(|_| read_timed_out())??;
+
+    Ok(chunk.map(|chunk| (chunk, stream)))
+  })
+  .boxed()
+}
+
+fn read_timed_out() -> StorageError {
+  StorageError::Unavailable(format!("No data within {READ_TIMEOUT:?}"))
 }
 
 /// Logs a failed abort instead of returning it. `WriteMultipart::finish` aborts after an error and
@@ -430,6 +466,23 @@ mod tests {
     };
 
     assert!(matches!(map_error("key", err), StorageError::Other(_)));
+  }
+
+  #[tokio::test]
+  async fn only_waiting_for_storage_is_limited() {
+    let limit = Duration::from_millis(200);
+    let chunks = futures_util::stream::iter([Ok(Bytes::from("a")), Ok(Bytes::from("b"))]);
+    let mut stream = limit_waits(chunks.chain(futures_util::stream::pending()).boxed(), limit);
+
+    assert_eq!(stream.try_next().await.unwrap().unwrap(), "a");
+    // The client pauses for longer than the limit
+    tokio::time::sleep(limit * 2).await;
+    assert_eq!(stream.try_next().await.unwrap().unwrap(), "b");
+    // Storage sends nothing more
+    assert!(matches!(
+      stream.try_next().await,
+      Err(StorageError::Unavailable(_))
+    ));
   }
 
   #[test]

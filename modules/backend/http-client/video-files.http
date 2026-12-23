@@ -1,0 +1,12 @@
+### Preview the source file
+GET {{api_host}}/video/jobs/{{job_id}}/files/source
+Authorization: Bearer {{token}}
+
+### First kilobyte of the source file
+GET {{api_host}}/video/jobs/{{job_id}}/files/source
+Authorization: Bearer {{token}}
+Range: bytes=0-1023
+
+### Download the output file
+GET {{api_host}}/video/jobs/{{job_id}}/files/output?download=true
+Authorization: Bearer {{token}}

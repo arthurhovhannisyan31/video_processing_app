@@ -29,6 +29,8 @@ src/
 │                             # rate limiter config, logging, OpenAPI spec, error types, file storage
 ├── features/
 │   ├── auth/                 # register/login, password forgot/reset, user model & repository, JWT + owner middleware
+│   ├── files/                # quotas, storing files, preview and download
+│   ├── jobs/                 # job model & repository, list/details/logs endpoints
 │   ├── system/               # health, readiness, openapi endpoints
 │   └── video/                # video feature
 │       ├── inspect/          # ffprobe integration: read upload, run ffprobe, map output
@@ -69,6 +71,7 @@ All routes are nested under `/api`.
 | GET    | `/video/jobs`           | List your jobs, newest first (`limit` 1-100, default 20; `offset`)          |
 | GET    | `/video/jobs/{id}`      | A job with its files and inspection data                                    |
 | GET    | `/video/jobs/{id}/logs` | Steps of a job, oldest first                                                |
+| GET    | `/video/jobs/{id}/files/{kind}` | Content of the `source` or `output` file, with ranges; `?download=true` |
 | GET/WS | `/video/ws`             | WebSocket for live job progress (`VideoStateProgress` messages)             |
 
 Notes:
@@ -101,6 +104,12 @@ Notes:
   or `guest`), and guest jobs `expires_at`: the last status change plus `BACKEND_GUEST_RETENTION_HOURS`. Files carry
   `is_available`, which is `false` while they are being stored and once they have expired; storage paths are never
   returned. New uploads shift the pages, so clients that load more should drop duplicates by job id.
+- `/video/jobs/{id}/files/{kind}` (`features/files/routes.rs`) streams a file from storage, inline or, with
+  `?download=true`, as an attachment. A single `Range` gives `206`, one outside the file `416`; several ranges, malformed
+  ones and any request with `If-Range` give the whole file. A missing file, one that is still being stored and one of
+  another owner give `404`, an expired one `410`. A stored row without its object is logged as an error and gives `500`.
+  Reads from storage have no total time limit, only one for each wait on storage, so slow and paused clients aren't cut
+  off.
 - `POST /video/jobs` reuses cached inspection metadata (keyed by file name + owner) to compute progress, and runs
   `ffprobe` itself on a cache miss.
 - Supported input: `.mp4` files. `/video/jobs` takes the multipart fields `video`, `operation` (`compress`), `codec`,
@@ -112,7 +121,7 @@ Notes:
 - Password reset tokens are stored hashed, expire after `BACKEND_PASSWORD_RESET_TTL_MIN` minutes (default 30), and can
   be requested at most once per minute per user. A successful reset invalidates JWTs issued before it.
 - The two video POST routes enforce a max upload body size. In production, auth routes, the video POST
-  routes and `/video/ws` are rate limited per IP via `tower_governor`; the job read routes aren't.
+  routes and `/video/ws` are rate limited per IP via `tower_governor`; the job read and file routes aren't.
 
 ## Prerequisites
 

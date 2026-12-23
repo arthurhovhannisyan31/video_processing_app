@@ -53,6 +53,8 @@ mod test_rate_limiter {
     let router = setup_router(pool).await?;
     let server = TestServer::new(router);
     let jobs_route = with_base_route(routes::VIDEO_JOBS);
+    let file_route =
+      with_base_route("/video/jobs/e2ba73db-2805-4ded-91f8-50193e38dcb4/files/source");
 
     for _ in 0..rate_limit_size + 3 {
       let response = server
@@ -60,6 +62,12 @@ mod test_rate_limiter {
         .add_header("X-Forwarded-For", "0.0.0.0")
         .await;
       assert_eq!(response.status_code(), StatusCode::OK);
+
+      let response = server
+        .get(&file_route)
+        .add_header("X-Forwarded-For", "0.0.0.0")
+        .await;
+      assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
     }
 
     // POST on the same path still is, and the reads didn't use up its quota

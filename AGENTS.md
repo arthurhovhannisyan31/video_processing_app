@@ -49,7 +49,7 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
   → migrations → `AppState` → `http.rs` serve. Crate is also a lib (`lib.rs`) so `tests/` can build the router.
 - `router.rs` holds all route path constants (`routes::*`) and nests every feature router under `/api`, layering
   sessions (`axum_session` in Postgres), tracing, compression (skipped for `video/*`), CORS, Sentry.
-- `src/features/{auth,jobs,system,video}` each contain routes / dto / service / repository / state. Per-feature state is a
+- `src/features/{auth,files,jobs,system,video}` each contain routes / dto / service / repository / state. Per-feature state is a
   field of `AppState` (`src/core/app_state.rs`) and is extracted in handlers via `FromRef` (e.g.
   `State<Arc<VideoState>>`); each `impl FromRef<AppState>` lives in the same file as the type it extracts. When adding
   a feature, wire its state into `AppState::new` **and** into `tests/common/utils.rs::setup_router_with_email`, which
@@ -80,6 +80,9 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
   an `Origin` from `BACKEND_CORS_ORIGINS` (else 403). Never log the session id; log the owner (`Display`).
 - Job read routes (`GET /video/jobs`, `/{id}`, `/{id}/logs`) live in `features/jobs`, with their own router so that they
   aren't rate limited. DTOs never include `files.path` or the guest session id; another owner's job is a 404.
+- File content (`GET /video/jobs/{id}/files/{kind}`) is served by `features/files/routes.rs` through `FileService::open`,
+  also with its own router and no rate limit. Reads in `core/storage.rs` use a client without a request timeout and
+  limit only the waits on storage, so paused videos keep working; don't add a total timeout there.
 - Rate limiting (`tower_governor`, auth + video router) is only applied when `IS_PRODUCTION=true`.
 - Style: 2-space indent, max width 100, imports grouped std/external/crate (`.rustfmt.toml`). Unwrap/expect/panic are
   allowed only in tests.
