@@ -13,6 +13,7 @@ use crate::core::app_state::AppState;
 use crate::core::cors::build_cors_layer;
 use crate::core::error::ServerError;
 use crate::features::auth::routes::get_auth_router;
+use crate::features::jobs::routes::get_jobs_router;
 use crate::features::system::routes::get_system_router;
 use crate::features::video::routes::get_video_router;
 
@@ -40,6 +41,7 @@ pub fn build_router(
     .merge(get_system_router())
     .merge(get_auth_router(app_state.clone())?)
     .merge(get_video_router(app_state.clone())?)
+    .merge(get_jobs_router(app_state.clone()))
     .with_state(app_state.clone());
 
   let router = Router::new()

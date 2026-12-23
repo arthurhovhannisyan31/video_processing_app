@@ -14,6 +14,8 @@ use crate::features::auth::state::AuthState;
 use crate::features::files::repository::PostgresFileRepository;
 use crate::features::files::service::FileService;
 use crate::features::jobs::repository::PostgresJobRepository;
+use crate::features::jobs::service::JobService;
+use crate::features::jobs::state::JobState;
 use crate::features::system::state::SystemState;
 use crate::features::video::service::VideoService;
 use crate::features::video::state::VideoState;
@@ -23,6 +25,7 @@ pub struct AppState {
   pub auth_state: Arc<AuthState>,
   pub app_config: Arc<AppConfig>,
   pub video_state: Arc<VideoState>,
+  pub job_state: Arc<JobState>,
   pub system_state: Arc<SystemState>,
   pub storage: Arc<dyn FileStorage>,
 }
@@ -33,11 +36,9 @@ impl AppState {
     let users_repo = PostgresUserRepository::new(pool.clone());
     let email_sender = Arc::new(SmtpEmailSender::new(&app_config.smtp)?);
     let storage: Arc<dyn FileStorage> = Arc::new(ObjectFileStorage::s3(&app_config.storage)?);
-    let file_service = FileService::new(
-      Arc::new(PostgresFileRepository::new(pool.clone())),
-      storage.clone(),
-      app_config.quota,
-    );
+    let jobs_repo = Arc::new(PostgresJobRepository::new(pool.clone()));
+    let files_repo = Arc::new(PostgresFileRepository::new(pool.clone()));
+    let file_service = FileService::new(files_repo.clone(), storage.clone(), app_config.quota);
     let auth_service = AuthService::new(
       users_repo,
       jwt_service.clone(),
@@ -55,9 +56,12 @@ impl AppState {
       video_state: Arc::from(VideoState {
         video_service: VideoService::new(
           app_config.video.max_concurrent_jobs,
-          Arc::new(PostgresJobRepository::new(pool.clone())),
+          jobs_repo.clone(),
           file_service,
         ),
+      }),
+      job_state: Arc::new(JobState {
+        job_service: JobService::new(jobs_repo, files_repo, app_config.guest_retention),
       }),
       app_config: Arc::new(app_config),
       system_state: Arc::new(SystemState {

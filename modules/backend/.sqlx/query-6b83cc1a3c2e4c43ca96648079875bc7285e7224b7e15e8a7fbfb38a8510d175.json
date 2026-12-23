@@ -1,15 +1,15 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id as \"id: FileId\", user_id, guest_session_id, job_id as \"job_id: JobId\",\n          kind as \"kind: FileKind\", name, size_bytes, mime_type, meta, path, stored_at,\n          deleted_at, created_at\n        FROM files\n        WHERE job_id = $1 AND (user_id = $2 OR guest_session_id = $3)\n        ORDER BY kind DESC\n      ",
+  "query": "\n        SELECT id as \"id: JobId\", user_id, guest_session_id, status as \"status: JobStatus\",\n          file_name, options, error, attempts, queued_at, started_at, finished_at, created_at,\n          updated_at\n        FROM jobs\n        WHERE user_id = $1 OR guest_session_id = $2\n        ORDER BY created_at DESC, id\n        LIMIT $3 OFFSET $4\n      ",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id: FileId",
+        "name": "id: JobId",
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "files",
+            "table": "jobs",
             "name": "id"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "files",
+            "table": "jobs",
             "name": "user_id"
           }
         }
@@ -31,118 +31,118 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "files",
+            "table": "jobs",
             "name": "guest_session_id"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "job_id: JobId",
-        "type_info": "Uuid",
+        "name": "status: JobStatus",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "job_id"
+            "table": "jobs",
+            "name": "status"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "kind: FileKind",
+        "name": "file_name",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "kind"
+            "table": "jobs",
+            "name": "file_name"
           }
         }
       },
       {
         "ordinal": 5,
-        "name": "name",
-        "type_info": "Text",
+        "name": "options",
+        "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "name"
+            "table": "jobs",
+            "name": "options"
           }
         }
       },
       {
         "ordinal": 6,
-        "name": "size_bytes",
-        "type_info": "Int8",
+        "name": "error",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "size_bytes"
+            "table": "jobs",
+            "name": "error"
           }
         }
       },
       {
         "ordinal": 7,
-        "name": "mime_type",
-        "type_info": "Text",
+        "name": "attempts",
+        "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "mime_type"
+            "table": "jobs",
+            "name": "attempts"
           }
         }
       },
       {
         "ordinal": 8,
-        "name": "meta",
-        "type_info": "Jsonb",
+        "name": "queued_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "meta"
+            "table": "jobs",
+            "name": "queued_at"
           }
         }
       },
       {
         "ordinal": 9,
-        "name": "path",
-        "type_info": "Text",
+        "name": "started_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "path"
+            "table": "jobs",
+            "name": "started_at"
           }
         }
       },
       {
         "ordinal": 10,
-        "name": "stored_at",
+        "name": "finished_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "stored_at"
+            "table": "jobs",
+            "name": "finished_at"
           }
         }
       },
       {
         "ordinal": 11,
-        "name": "deleted_at",
+        "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "deleted_at"
+            "table": "jobs",
+            "name": "created_at"
           }
         }
       },
       {
         "ordinal": 12,
-        "name": "created_at",
+        "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "files",
-            "name": "created_at"
+            "table": "jobs",
+            "name": "updated_at"
           }
         }
       }
@@ -151,7 +151,8 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Uuid"
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -159,16 +160,16 @@
       true,
       true,
       false,
-      false,
-      false,
-      false,
-      false,
-      false,
+      true,
+      true,
+      true,
       false,
       true,
       true,
+      true,
+      false,
       false
     ]
   },
-  "hash": "5ffcab707cda75b7d998f478449d3dc4f67aa39c28b55c0bfb0832a9f5120cb9"
+  "hash": "6b83cc1a3c2e4c43ca96648079875bc7285e7224b7e15e8a7fbfb38a8510d175"
 }

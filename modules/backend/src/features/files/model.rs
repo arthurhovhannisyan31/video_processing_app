@@ -45,6 +45,13 @@ pub struct StoredFile {
   pub created_at: DateTime<Utc>,
 }
 
+impl StoredFile {
+  /// Whether the content is in storage: not a reservation and not deleted
+  pub fn is_available(&self) -> bool {
+    self.stored_at.is_some() && self.deleted_at.is_none()
+  }
+}
+
 /// Values for a new `files` row; the owner is copied from the job
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewStoredFile {

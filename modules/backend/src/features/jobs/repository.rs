@@ -14,6 +14,10 @@ pub trait JobRepository: Send + Sync {
   /// Creates a job in `inspecting` and writes the optional first log row in the same transaction
   async fn create(&self, owner: &Owner, log: Option<NewJobLog>) -> Result<Job, DomainError>;
   async fn find(&self, owner: &Owner, id: JobId) -> Result<Option<Job>, DomainError>;
+  /// One page of the owner's jobs, newest first; jobs with the same timestamp are ordered by id
+  async fn list(&self, owner: &Owner, limit: i64, offset: i64) -> Result<Vec<Job>, DomainError>;
+  /// Number of all jobs of the owner
+  async fn count(&self, owner: &Owner) -> Result<i64, DomainError>;
   /// Applies the transition only if the job is still in `transition.from`, together with its
   /// log row. Returns `false`, writing nothing, when the job is gone or in another status.
   /// Not scoped by owner: callers check ownership first, workers have none.
@@ -24,6 +28,12 @@ pub trait JobRepository: Send + Sync {
   async fn add_logs(&self, id: JobId, logs: &[NewJobLog]) -> Result<Vec<JobLog>, DomainError>;
   /// Logs of the job, oldest first; empty when the job doesn't belong to `owner`
   async fn list_logs(&self, owner: &Owner, id: JobId) -> Result<Vec<JobLog>, DomainError>;
+  /// The last log of each of the jobs; jobs without logs or of another owner are left out
+  async fn find_latest_logs(
+    &self,
+    owner: &Owner,
+    ids: &[JobId],
+  ) -> Result<Vec<JobLog>, DomainError>;
   /// Deletes the job with its files and logs. Returns `false` if there was nothing to delete.
   async fn delete(&self, owner: &Owner, id: JobId) -> Result<bool, DomainError>;
 }
@@ -130,6 +140,47 @@ impl JobRepository for PostgresJobRepository {
     row.map(Job::try_from).transpose()
   }
 
+  async fn list(&self, owner: &Owner, limit: i64, offset: i64) -> Result<Vec<Job>, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+
+    let rows = sqlx::query_as!(
+      JobRow,
+      r#"
+        SELECT id as "id: JobId", user_id, guest_session_id, status as "status: JobStatus",
+          file_name, options, error, attempts, queued_at, started_at, finished_at, created_at,
+          updated_at
+        FROM jobs
+        WHERE user_id = $1 OR guest_session_id = $2
+        ORDER BY created_at DESC, id
+        LIMIT $3 OFFSET $4
+      "#,
+      user_id,
+      guest_session_id,
+      limit,
+      offset,
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(%owner, error = %err, "Failed to list jobs"))?;
+
+    rows.into_iter().map(Job::try_from).collect()
+  }
+
+  async fn count(&self, owner: &Owner) -> Result<i64, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+
+    let total = sqlx::query_scalar!(
+      r#"SELECT COUNT(*) as "total!" FROM jobs WHERE user_id = $1 OR guest_session_id = $2"#,
+      user_id,
+      guest_session_id,
+    )
+    .fetch_one(&self.pool)
+    .await
+    .inspect_err(|err| error!(%owner, error = %err, "Failed to count jobs"))?;
+
+    Ok(total)
+  }
+
   async fn transition(&self, id: JobId, transition: StatusTransition) -> Result<bool, DomainError> {
     let error_message = match transition.to {
       JobStatus::Error => transition.error,
@@ -209,6 +260,37 @@ impl JobRepository for PostgresJobRepository {
     .fetch_all(&self.pool)
     .await
     .inspect_err(|err| error!(job_id = %id, error = %err, "Failed to list job logs"))?;
+
+    Ok(rows)
+  }
+
+  async fn find_latest_logs(
+    &self,
+    owner: &Owner,
+    ids: &[JobId],
+  ) -> Result<Vec<JobLog>, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+    let ids: Vec<Uuid> = ids.iter().map(|id| id.0).collect();
+
+    // Reads one index entry per job, however long its history is
+    let rows = sqlx::query_as!(
+      JobLog,
+      r#"
+        SELECT latest.id, latest.job_id as "job_id: JobId", latest.type as "job_type: JobType",
+          latest.progress as "progress: JobProgress", latest.details, latest.created_at
+        FROM jobs
+        CROSS JOIN LATERAL (
+          SELECT * FROM job_logs WHERE job_id = jobs.id ORDER BY id DESC LIMIT 1
+        ) latest
+        WHERE jobs.id = ANY($1) AND (jobs.user_id = $2 OR jobs.guest_session_id = $3)
+      "#,
+      &ids,
+      user_id,
+      guest_session_id,
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(%owner, error = %err, "Failed to find latest job logs"))?;
 
     Ok(rows)
   }

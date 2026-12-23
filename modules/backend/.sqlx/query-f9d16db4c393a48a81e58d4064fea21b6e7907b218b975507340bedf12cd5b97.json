@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT latest.id, latest.job_id as \"job_id: JobId\", latest.type as \"job_type: JobType\",\n          latest.progress as \"progress: JobProgress\", latest.details, latest.created_at\n        FROM jobs\n        CROSS JOIN LATERAL (\n          SELECT * FROM job_logs WHERE job_id = jobs.id ORDER BY id DESC LIMIT 1\n        ) latest\n        WHERE jobs.id = ANY($1) AND (jobs.user_id = $2 OR jobs.guest_session_id = $3)\n      ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_logs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "job_id: JobId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "job_logs",
+            "name": "job_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "job_type: JobType",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_logs",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "progress: JobProgress",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_logs",
+            "name": "progress"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "details",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_logs",
+            "name": "details"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "job_logs",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "f9d16db4c393a48a81e58d4064fea21b6e7907b218b975507340bedf12cd5b97"
+}

@@ -16,14 +16,14 @@ Users and guests can see their own jobs, details and history.
 
 ## Acceptance criteria
 
-- [ ] Newest first, with a stable order for equal timestamps
-- [ ] `total` counts all of the owner's jobs, not just the page
-- [ ] An offset past the end returns an empty list
-- [ ] Invalid paging returns 400
-- [ ] Failed jobs without files and expired jobs are listed correctly
-- [ ] Another owner's job returns 404, same as an unknown id, in all four user/guest combinations
-- [ ] A guest with a new session sees an empty list
-- [ ] No response contains a storage path
+- [x] Newest first, with a stable order for equal timestamps
+- [x] `total` counts all of the owner's jobs, not just the page
+- [x] An offset past the end returns an empty list
+- [x] Invalid paging returns 400
+- [x] Failed jobs without files and expired jobs are listed correctly
+- [x] Another owner's job returns 404, same as an unknown id, in all four user/guest combinations
+- [x] A guest with a new session sees an empty list
+- [x] No response contains a storage path
 
 ## Tests
 

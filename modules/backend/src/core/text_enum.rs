@@ -1,9 +1,12 @@
 /// Declares an enum stored in a `TEXT` column with a CHECK constraint: lowercase serde names,
-/// `as_str`, `Display`, `FromStr` and the sqlx traits to read and bind it.
+/// the OpenAPI schema, `as_str`, `Display`, `FromStr` and the sqlx traits to read and bind it.
 macro_rules! text_enum {
   ($(#[$meta:meta])* $name:ident { $($variant:ident => $value:literal),+ $(,)? }) => {
     $(#[$meta])*
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
+    #[derive(
+      Debug, Clone, Copy, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize,
+      ::utoipa::ToSchema,
+    )]
     #[serde(rename_all = "lowercase")]
     pub enum $name {
       $($variant),+
