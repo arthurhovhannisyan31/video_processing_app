@@ -44,7 +44,7 @@ pub struct VideoService {
   // Limits parallel ffmpeg jobs so they don't compete for the same CPUs
   jobs_semaphore: Semaphore,
   jobs: Arc<dyn JobRepository>,
-  files: FileService,
+  files: Arc<FileService>,
 }
 
 /// An upload saved in the temp directory and read by `ffprobe`
@@ -55,7 +55,11 @@ struct InspectedUpload {
 }
 
 impl VideoService {
-  pub fn new(max_concurrent_jobs: usize, jobs: Arc<dyn JobRepository>, files: FileService) -> Self {
+  pub fn new(
+    max_concurrent_jobs: usize,
+    jobs: Arc<dyn JobRepository>,
+    files: Arc<FileService>,
+  ) -> Self {
     Self {
       connections_map: RwLock::new(HashMap::new()),
       media_data_cache: build_media_data_cache(),

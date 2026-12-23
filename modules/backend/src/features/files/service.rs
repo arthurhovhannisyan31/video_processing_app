@@ -1,16 +1,32 @@
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
+use futures_util::{StreamExt, TryStreamExt};
 use tracing::{error, warn};
 
 use crate::core::app_config::QuotaConfig;
 use crate::core::error::{DomainError, ServerError};
-use crate::core::storage::{FileStorage, StorageError};
-use crate::features::files::model::{NewStoredFile, StoredFile};
+use crate::core::storage::{FileStorage, ObjectReader, StorageError};
+use crate::features::files::model::{FileKind, NewStoredFile, StoredFile};
+use crate::features::files::range::ByteRange;
 use crate::features::files::repository::FileRepository;
-use crate::features::jobs::model::Owner;
+use crate::features::jobs::model::{JobId, Owner};
 
-/// Stores files within the quotas. Uploads and workers both go through it
+/// A stored file being read, in full or in part
+#[derive(Debug)]
+pub struct OpenedFile {
+  pub name: String,
+  pub mime_type: String,
+  /// Size of the whole file
+  pub size: u64,
+  /// The part being read (end exclusive); `None` for the whole file
+  pub range: Option<Range<u64>>,
+  pub content: ObjectReader,
+}
+
+/// Stores files within the quotas and opens them for their owner. Uploads and workers both go
+/// through it
 pub struct FileService {
   files: Arc<dyn FileRepository>,
   storage: Arc<dyn FileStorage>,
@@ -63,6 +79,66 @@ impl FileService {
         Err(err)
       }
     }
+  }
+
+  /// Opens a file of the owner's job. A missing file, a reservation and a file of another owner all
+  /// give `FileNotFound`, an expired one `FileExpired`. The content is streamed from storage
+  pub async fn open(
+    &self,
+    owner: &Owner,
+    job_id: JobId,
+    kind: FileKind,
+    range: Option<ByteRange>,
+  ) -> Result<OpenedFile, ServerError> {
+    let file = self
+      .files
+      .find_for_jobs(owner, &[job_id])
+      .await?
+      .into_iter()
+      .find(|file| file.kind == kind && file.stored_at.is_some())
+      .ok_or(DomainError::FileNotFound)?;
+    if file.deleted_at.is_some() {
+      return Err(DomainError::FileExpired.into());
+    }
+
+    let size = u64::try_from(file.size_bytes)
+      .map_err(|err| DomainError::Internal(format!("Invalid size of file {}: {err}", file.id)))?;
+    let range = range
+      .map(|range| {
+        range
+          .resolve(size)
+          .ok_or(DomainError::RangeNotSatisfiable { size })
+      })
+      .transpose()?;
+
+    let content = match &range {
+      Some(range) => self.storage.read_range(&file.path, range.clone()).await,
+      None => self.storage.read(&file.path).await,
+    }
+    .map_err(|err| match err {
+      // The row says it is stored, so this is our fault and not a 404
+      StorageError::NotFound(_) => {
+        DomainError::Internal(format!("Object of file {} is missing", file.id)).into()
+      }
+      err => ServerError::Storage(err),
+    })?;
+
+    // The response has started by the time this fails, so it can only be logged and cut short
+    let stream = content
+      .stream
+      .inspect_err(move |err| error!(file_id = %file.id, error = %err, "Failed reading file"))
+      .boxed();
+
+    Ok(OpenedFile {
+      name: file.name,
+      mime_type: file.mime_type,
+      size,
+      range,
+      content: ObjectReader {
+        size: content.size,
+        stream,
+      },
+    })
   }
 
   async fn store_reserved(

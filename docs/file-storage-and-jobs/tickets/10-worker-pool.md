@@ -10,7 +10,7 @@ Queued jobs are processed in the background and survive restarts.
 
 - Start `BACKEND_VIDEO_MAX_CONCURRENT_JOBS` workers with the server, replacing the semaphore
 - Claim the oldest queued job with `FOR UPDATE SKIP LOCKED`: set `processing`, `started_at`, increase `attempts`, log `processing/start`. Don't hold the transaction open while processing
-- Copy the source to a temp directory, run ffmpeg with the existing argument builders, inspect the output, then reserve and store it under the job's owner, so guest outputs count towards the guest limits
+- Copy the source to a temp directory, run ffmpeg with the existing argument builders, inspect the output, then reserve and store it under the job's owner, so guest outputs count towards the guest limits. Name it with `output_file_name` (`features/files/names.rs`)
 - Users and guests share the queue in `queued_at` order
 - Set `done` and `finished_at`, and log `processing/finish`. On failure, set `error` and log `processing/error` with a message that is safe to show
 - If the final update changes no row, the job was deleted: discard the output
