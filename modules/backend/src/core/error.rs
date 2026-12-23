@@ -17,6 +17,10 @@ use validator::ValidationErrors;
 
 use crate::core::storage::StorageError;
 
+/// Shown to the user, also as the error of a job
+pub const STORAGE_FULL_MESSAGE: &str =
+  "The service is out of storage space. This isn't caused by your files, please try again later";
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct ErrorBody {
   pub message: String,
@@ -182,9 +186,7 @@ impl IntoResponse for ApplicationError {
       ApplicationError::InsufficientStorage(_) => (
         StatusCode::INSUFFICIENT_STORAGE,
         Json(ErrorBody {
-          message: "The service is out of storage space. This isn't caused by your files, please \
-                    try again later"
-            .to_string(),
+          message: STORAGE_FULL_MESSAGE.to_string(),
         }),
       )
         .into_response(),

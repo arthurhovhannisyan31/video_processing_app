@@ -22,7 +22,7 @@ It's a monorepo with a Rust API server and a Next.js web client:
 
 ## Features
 
-- **Inspect:** upload a video and read its streams, codecs, duration and size via `ffprobe`
+- **Inspect:** upload a video, read its streams, codecs, duration and size via `ffprobe`, and keep it as a job
 - **Process:** compress or convert with H.264 or VP9, output to MP4, MKV, MOV or WebM, with preset and quality options
 - **Live progress:** job progress is parsed from `ffmpeg` output and pushed to the browser over a WebSocket
 - **Accounts:** sign up, sign in, and reset a forgotten password by email
@@ -37,8 +37,9 @@ It's a monorepo with a Rust API server and a Next.js web client:
 
 1. The browser sends requests to `api.videoprocessing.app`. nginx terminates TLS (Let's Encrypt certificates renewed by
    certbot), serves HTTP/2 and proxies `/api/*` to the Rust server.
-2. `POST /api/video/inspect` writes the upload to a per-request temp dir, runs `ffprobe` and caches the metadata in
-   memory (`mini-moka`), keyed by file name and owner.
+2. `POST /api/video/inspect` creates a job, writes the upload to a per-request temp dir, runs `ffprobe` and stores
+   the file in Garage as the job's source, with the inspection data. The response carries the job and file ids. A
+   failed upload leaves the job in `error` with the reason.
 3. The browser opens a WebSocket at `/api/video/ws`. Every video request is resolved to an owner: a signed-in user
    (JWT in the `Authorization` header or the `access_token` cookie) or a guest (session cookie). The owner links this
    socket to its jobs.

@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool};
 use tracing::error;
 use uuid::Uuid;
 
@@ -22,6 +22,9 @@ pub trait FileRepository: Send + Sync {
     file: NewStoredFile,
     quota: &QuotaConfig,
   ) -> Result<Option<StoredFile>, DomainError>;
+  /// Fails with the same quota errors as `reserve` when there is no space left at all. Only a
+  /// quick check before work starts: it takes no lock and reserves nothing.
+  async fn check_space(&self, owner: &Owner, quota: &QuotaConfig) -> Result<(), DomainError>;
   /// Confirms a reservation once its object is stored. Returns `false` if the row is gone.
   async fn mark_stored(&self, id: FileId) -> Result<bool, DomainError>;
   async fn find_for_job(
@@ -95,18 +98,10 @@ impl FileRepository for PostgresFileRepository {
     // Each sum runs after its lock as a separate statement, so it sees what the previous holder
     // committed
     lock_owner(&mut tx, owner).await?;
-    let owner_limit = match owner {
-      Owner::User(_) => quota.user_limit,
-      Owner::Guest(_) => quota.guest_limit,
-    };
-    if file.size_bytes > owner_limit - owner_usage(&mut tx, owner).await? {
-      return Err(DomainError::OwnerQuotaExceeded);
-    }
+    ensure_fits_owner(&mut tx, owner, file.size_bytes, quota).await?;
     if matches!(owner, Owner::Guest(_)) {
       lock_guest_total(&mut tx).await?;
-      if file.size_bytes > quota.guest_total_limit - guest_total_usage(&mut tx).await? {
-        return Err(DomainError::GuestQuotaExceeded);
-      }
+      ensure_fits_guest_total(&mut tx, file.size_bytes, quota).await?;
     }
 
     let row = sqlx::query_as!(
@@ -144,6 +139,17 @@ impl FileRepository for PostgresFileRepository {
     tx.commit().await?;
 
     row.map(StoredFile::try_from).transpose()
+  }
+
+  async fn check_space(&self, owner: &Owner, quota: &QuotaConfig) -> Result<(), DomainError> {
+    let mut conn = self.pool.acquire().await?;
+    // No space left means that not even one byte fits
+    ensure_fits_owner(&mut conn, owner, 1, quota).await?;
+    if matches!(owner, Owner::Guest(_)) {
+      ensure_fits_guest_total(&mut conn, 1, quota).await?;
+    }
+
+    Ok(())
   }
 
   async fn mark_stored(&self, id: FileId) -> Result<bool, DomainError> {
@@ -204,11 +210,37 @@ impl FileRepository for PostgresFileRepository {
   }
 }
 
-/// Bytes of all files of the owner that aren't deleted, reservations included
-async fn owner_usage(
-  tx: &mut Transaction<'_, Postgres>,
+async fn ensure_fits_owner(
+  conn: &mut PgConnection,
   owner: &Owner,
-) -> Result<i64, DomainError> {
+  size_bytes: i64,
+  quota: &QuotaConfig,
+) -> Result<(), DomainError> {
+  let limit = match owner {
+    Owner::User(_) => quota.user_limit,
+    Owner::Guest(_) => quota.guest_limit,
+  };
+  if size_bytes > limit - owner_usage(conn, owner).await? {
+    return Err(DomainError::OwnerQuotaExceeded);
+  }
+
+  Ok(())
+}
+
+async fn ensure_fits_guest_total(
+  conn: &mut PgConnection,
+  size_bytes: i64,
+  quota: &QuotaConfig,
+) -> Result<(), DomainError> {
+  if size_bytes > quota.guest_total_limit - guest_total_usage(conn).await? {
+    return Err(DomainError::GuestQuotaExceeded);
+  }
+
+  Ok(())
+}
+
+/// Bytes of all files of the owner that aren't deleted, reservations included
+async fn owner_usage(conn: &mut PgConnection, owner: &Owner) -> Result<i64, DomainError> {
   let (user_id, guest_session_id) = owner.columns();
 
   let used = sqlx::query_scalar!(
@@ -220,7 +252,7 @@ async fn owner_usage(
     user_id,
     guest_session_id,
   )
-  .fetch_one(&mut **tx)
+  .fetch_one(conn)
   .await
   .inspect_err(|err| error!(%owner, error = %err, "Failed to read storage usage"))?;
 
@@ -228,7 +260,7 @@ async fn owner_usage(
 }
 
 /// Same as `owner_usage`, for all guests together
-async fn guest_total_usage(tx: &mut Transaction<'_, Postgres>) -> Result<i64, DomainError> {
+async fn guest_total_usage(conn: &mut PgConnection) -> Result<i64, DomainError> {
   let used = sqlx::query_scalar!(
     r#"
       SELECT COALESCE(SUM(size_bytes), 0)::BIGINT as "used!"
@@ -236,7 +268,7 @@ async fn guest_total_usage(tx: &mut Transaction<'_, Postgres>) -> Result<i64, Do
       WHERE guest_session_id IS NOT NULL AND deleted_at IS NULL
     "#,
   )
-  .fetch_one(&mut **tx)
+  .fetch_one(conn)
   .await
   .inspect_err(|err| error!(error = %err, "Failed to read guest storage usage"))?;
 

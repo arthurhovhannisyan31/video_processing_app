@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+/// Inspection data, also stored as `meta` of the file
 #[derive(Clone, Debug, Serialize)]
 pub struct MediaMetadata {
-  pub path: String,
   pub duration_seconds: f64,
   pub file_size_bytes: i64,
   pub video_streams: Vec<VideoStream>,

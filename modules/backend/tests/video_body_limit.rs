@@ -17,6 +17,12 @@ mod test_video_body_limit {
 
   const MAX_BODY_SIZE: usize = 1024 * 1024;
 
+  struct Job {
+    status: String,
+    file_name: Option<String>,
+    error: String,
+  }
+
   async fn setup_server(pool: PgPool) -> Result<TestServer, ServerError> {
     unsafe {
       env::set_var("BACKEND_VIDEO_MAX_BODY_SIZE", MAX_BODY_SIZE.to_string());
@@ -57,12 +63,26 @@ mod test_video_body_limit {
 
   #[sqlx::test(fixtures("create_user"))]
   async fn test_inspect_body_over_limit(pool: PgPool) -> Result<(), ServerError> {
-    let server = setup_server(pool).await?;
+    let server = setup_server(pool.clone()).await?;
     let file_bytes: &[u8] = include_bytes!("./fixtures/media/2_7_mb.mp4");
     assert!(file_bytes.len() > MAX_BODY_SIZE);
     let form = video_form(file_bytes, "2_7_mb.mp4");
 
-    assert_body_too_large(server, routes::VIDEO_INSPECT, form).await
+    assert_body_too_large(server, routes::VIDEO_INSPECT, form).await?;
+
+    let (status, file_name, error) = sqlx::query_as!(
+      Job,
+      r#"SELECT status, file_name, error as "error!" FROM jobs"#
+    )
+    .fetch_one(&pool)
+    .await
+    .map(|job| (job.status, job.file_name, job.error))?;
+    assert_eq!(status, "error");
+    // The size is known from Content-Length, so the body is refused before the name is read
+    assert_eq!(file_name, None);
+    assert!(error.starts_with("Multipart form error:"), "{error}");
+
+    Ok(())
   }
 
   #[sqlx::test(fixtures("create_user"))]

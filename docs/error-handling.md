@@ -68,7 +68,12 @@ implementation (`features/auth/repository.rs`), e.g. a unique constraint violati
 username/email becomes `UserAlreadyExists`, and by `JobRepository` (`features/jobs/repository.rs`) and `FileRepository`
 (`features/files/repository.rs`), where a second file of the same kind for a job becomes
 `FileAlreadyExists`. `FileRepository::reserve` returns the two quota errors. Their text is shown to the user and tells
-them what to do, so it can also be stored as a job's error.
+them what to do, so it can also be stored as a job's error. `JobNotFound` means the job was deleted while it was worked
+on, for example during an upload; writing a log for a missing job returns it too.
+
+A failed upload stores the reason in the job and its log (`get_failure_message` in `features/video/inspect/utils.rs`):
+input errors keep their message, quota and storage-full errors their user message, and everything else, including
+`ffprobe` failures, a generic one. `ffprobe` output, local paths and object keys stay in the server log.
 
 | Variant              | Maps to                              |
 |----------------------|--------------------------------------|

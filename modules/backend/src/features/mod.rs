@@ -1,8 +1,8 @@
 pub mod auth;
-// Used by the binary from ticket 06 (upload and inspection) onwards
+// Reading files is used by the binary from ticket 08 (file preview and download) onwards
 #[allow(dead_code)]
 pub mod files;
-// Used by the binary from ticket 06 (upload and inspection) onwards
+// Reading and deleting jobs is used by the binary from ticket 07 (list, details and logs) onwards
 #[allow(dead_code)]
 pub mod jobs;
 pub mod system;

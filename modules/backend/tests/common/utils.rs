@@ -21,6 +21,7 @@ use video_processing_server::features::auth::state::AuthState;
 use video_processing_server::features::files::repository::PostgresFileRepository;
 use video_processing_server::features::files::service::FileService;
 use video_processing_server::features::jobs::model::Owner;
+use video_processing_server::features::jobs::repository::PostgresJobRepository;
 use video_processing_server::features::system::state::SystemState;
 use video_processing_server::features::video::service::VideoService;
 use video_processing_server::features::video::state::VideoState;
@@ -95,7 +96,11 @@ async fn build_test_router(
       jwt_service,
     }),
     video_state: Arc::from(VideoState {
-      video_service: VideoService::new(app_config.video.max_concurrent_jobs),
+      video_service: VideoService::new(
+        app_config.video.max_concurrent_jobs,
+        Arc::new(PostgresJobRepository::new(pool.clone())),
+        file_service,
+      ),
     }),
     app_config: Arc::new(app_config),
     system_state: Arc::new(SystemState {
@@ -103,7 +108,6 @@ async fn build_test_router(
       rate_limiters: Arc::new(Mutex::new(vec![])),
     }),
     storage,
-    file_service: Arc::new(file_service),
   };
 
   Ok((build_router(app_state, session_store)?, email_sender))
@@ -160,10 +164,19 @@ pub fn allowed_origin() -> String {
 #[cfg(test)]
 #[allow(dead_code)]
 pub async fn setup_guest_server(pool: PgPool) -> Result<TestServer, ServerError> {
+  setup_guest_server_with_storage(pool, Arc::new(ObjectFileStorage::in_memory())).await
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_guest_server_with_storage(
+  pool: PgPool,
+  storage: Arc<dyn FileStorage>,
+) -> Result<TestServer, ServerError> {
   let mut server = TestServer::builder()
     .save_cookies()
     .http_transport()
-    .build(setup_router(pool).await?);
+    .build(setup_router_with_storage(pool, storage).await?);
   server.add_header(header::ORIGIN, allowed_origin());
 
   Ok(server)
@@ -173,9 +186,18 @@ pub async fn setup_guest_server(pool: PgPool) -> Result<TestServer, ServerError>
 #[cfg(test)]
 #[allow(dead_code)]
 pub async fn setup_user_server(pool: PgPool) -> Result<TestServer, ServerError> {
+  setup_user_server_with_storage(pool, Arc::new(ObjectFileStorage::in_memory())).await
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_user_server_with_storage(
+  pool: PgPool,
+  storage: Arc<dyn FileStorage>,
+) -> Result<TestServer, ServerError> {
   let mut server = TestServer::builder()
     .http_transport()
-    .build(setup_router(pool).await?);
+    .build(setup_router_with_storage(pool, storage).await?);
   let token = get_authorization_token(&server).await;
   server.add_header(header::AUTHORIZATION, token);
 
@@ -189,9 +211,21 @@ pub async fn setup_user_server(pool: PgPool) -> Result<TestServer, ServerError> 
 pub async fn setup_owner_servers(
   pool: PgPool,
 ) -> Result<Vec<(&'static str, TestServer)>, ServerError> {
+  setup_owner_servers_with_storage(pool, Arc::new(ObjectFileStorage::in_memory())).await
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_owner_servers_with_storage(
+  pool: PgPool,
+  storage: Arc<dyn FileStorage>,
+) -> Result<Vec<(&'static str, TestServer)>, ServerError> {
   Ok(vec![
-    ("guest", setup_guest_server(pool.clone()).await?),
-    ("user", setup_user_server(pool).await?),
+    (
+      "guest",
+      setup_guest_server_with_storage(pool.clone(), storage.clone()).await?,
+    ),
+    ("user", setup_user_server_with_storage(pool, storage).await?),
   ])
 }
 

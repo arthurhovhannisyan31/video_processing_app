@@ -26,12 +26,12 @@ Also:
 
 ## Acceptance criteria
 
-- [ ] A valid upload gives a `ready` job, one source file and four logs in the PRD's order
-- [ ] Invalid uploads keep today's status codes and leave an `error` job with a reason
-- [ ] Failure to store leaves no reservation and no object
-- [ ] Two uploads with the same name create two separate jobs
-- [ ] Broken and malicious file names can't affect the object key
-- [ ] Works the same for a user and a guest, and the job records the right owner
+- [x] A valid upload gives a `ready` job, one source file and four logs in the PRD's order
+- [x] Invalid uploads keep today's status codes and leave an `error` job with a reason
+- [x] Failure to store leaves no reservation and no object
+- [x] Two uploads with the same name create two separate jobs
+- [x] Broken and malicious file names can't affect the object key
+- [x] Works the same for a user and a guest, and the job records the right owner
 
 ## Tests
 

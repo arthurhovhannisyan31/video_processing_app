@@ -13,6 +13,7 @@ use crate::features::auth::service::{AuthService, PasswordResetConfig};
 use crate::features::auth::state::AuthState;
 use crate::features::files::repository::PostgresFileRepository;
 use crate::features::files::service::FileService;
+use crate::features::jobs::repository::PostgresJobRepository;
 use crate::features::system::state::SystemState;
 use crate::features::video::service::VideoService;
 use crate::features::video::state::VideoState;
@@ -24,9 +25,6 @@ pub struct AppState {
   pub video_state: Arc<VideoState>,
   pub system_state: Arc<SystemState>,
   pub storage: Arc<dyn FileStorage>,
-  // Used by the binary from ticket 06 (upload and inspection) onwards
-  #[allow(dead_code)]
-  pub file_service: Arc<FileService>,
 }
 
 impl AppState {
@@ -55,7 +53,11 @@ impl AppState {
         jwt_service,
       }),
       video_state: Arc::from(VideoState {
-        video_service: VideoService::new(app_config.video.max_concurrent_jobs),
+        video_service: VideoService::new(
+          app_config.video.max_concurrent_jobs,
+          Arc::new(PostgresJobRepository::new(pool.clone())),
+          file_service,
+        ),
       }),
       app_config: Arc::new(app_config),
       system_state: Arc::new(SystemState {
@@ -63,7 +65,6 @@ impl AppState {
         rate_limiters: Arc::new(Mutex::new(vec![])),
       }),
       storage,
-      file_service: Arc::new(file_service),
     })
   }
 }

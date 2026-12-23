@@ -3,12 +3,10 @@ mod common;
 #[cfg(test)]
 mod test_files_quota {
   use std::collections::HashSet;
-  use std::ops::Range;
-  use std::path::{Path, PathBuf};
+  use std::path::PathBuf;
   use std::sync::Arc;
   use std::time::Duration;
 
-  use async_trait::async_trait;
   use axum::body::to_bytes;
   use axum::http::StatusCode;
   use axum::response::IntoResponse;
@@ -18,9 +16,7 @@ mod test_files_quota {
   use tokio::time::timeout;
   use video_processing_server::core::app_config::QuotaConfig;
   use video_processing_server::core::error::{DomainError, ErrorBody, ServerError};
-  use video_processing_server::core::storage::{
-    FileStorage, ObjectFileStorage, ObjectInfo, ObjectReader, StorageError,
-  };
+  use video_processing_server::core::storage::{FileStorage, ObjectFileStorage, StorageError};
   use video_processing_server::features::files::model::{FileId, FileKind, NewStoredFile};
   use video_processing_server::features::files::repository::{
     FileRepository, PostgresFileRepository,
@@ -32,6 +28,7 @@ mod test_files_quota {
   use crate::common::repositories::{
     FIRST_EMAIL, SECOND_EMAIL, UNLIMITED, count_files, create_job, guest, new_file, user,
   };
+  use crate::common::storage::StubStorage;
 
   const QUOTA: QuotaConfig = QuotaConfig {
     user_limit: 100,
@@ -94,75 +91,6 @@ mod test_files_quota {
     .unwrap()
   }
 
-  /// What `StubStorage` does in `put_file`
-  enum OnPut {
-    /// Fails like a full bucket
-    Full,
-    /// Reserves for the same owner during the upload, then stores the file
-    ReserveForSameOwner(PgPool, Owner),
-    /// Deletes the job during the upload, then stores the file
-    DeleteJob(PgPool, Owner, JobId),
-  }
-
-  struct StubStorage {
-    inner: ObjectFileStorage,
-    on_put: OnPut,
-  }
-
-  impl StubStorage {
-    fn new(on_put: OnPut) -> Arc<Self> {
-      Arc::new(Self {
-        inner: ObjectFileStorage::in_memory(),
-        on_put,
-      })
-    }
-  }
-
-  #[async_trait]
-  impl FileStorage for StubStorage {
-    async fn put_file(&self, key: &str, path: &Path) -> Result<u64, StorageError> {
-      match &self.on_put {
-        OnPut::Full => return Err(StorageError::Full("quota reached".to_string())),
-        OnPut::ReserveForSameOwner(pool, owner) => {
-          timeout(Duration::from_secs(5), reserve(pool, owner, 1))
-            .await
-            .expect("locks are released before the upload")
-            .unwrap();
-        }
-        OnPut::DeleteJob(pool, owner, job_id) => {
-          let jobs = PostgresJobRepository::new(pool.clone());
-          assert!(jobs.delete(owner, *job_id).await.unwrap());
-        }
-      }
-
-      self.inner.put_file(key, path).await
-    }
-
-    async fn read(&self, key: &str) -> Result<ObjectReader, StorageError> {
-      self.inner.read(key).await
-    }
-
-    async fn read_range(&self, key: &str, range: Range<u64>) -> Result<ObjectReader, StorageError> {
-      self.inner.read_range(key, range).await
-    }
-
-    async fn copy_to_file(&self, key: &str, path: &Path) -> Result<u64, StorageError> {
-      self.inner.copy_to_file(key, path).await
-    }
-
-    async fn delete(&self, key: &str) -> Result<(), StorageError> {
-      self.inner.delete(key).await
-    }
-
-    async fn list(&self, prefix: Option<&str>) -> Result<Vec<ObjectInfo>, StorageError> {
-      self.inner.list(prefix).await
-    }
-
-    async fn check(&self) -> Result<(), StorageError> {
-      self.inner.check().await
-    }
-  }
-
   #[sqlx::test(fixtures("create_user"))]
   async fn test_exact_fit_is_accepted_and_one_byte_more_rejected(
     pool: PgPool,
@@ -176,6 +104,40 @@ mod test_files_quota {
       reserve(&pool, &owner, 10).await?;
       assert_owner_full(reserve(&pool, &owner, 1).await);
     }
+
+    Ok(())
+  }
+
+  #[sqlx::test(fixtures("create_user"))]
+  async fn test_check_space_fails_only_when_nothing_is_left(
+    pool: PgPool,
+  ) -> Result<(), DomainError> {
+    let files = PostgresFileRepository::new(pool.clone());
+    let first_user = user(&pool, FIRST_EMAIL).await;
+
+    for (owner, limit) in [
+      (&first_user, QUOTA.user_limit),
+      (&guest(), QUOTA.guest_limit),
+    ] {
+      reserve(&pool, owner, limit - 1).await?;
+      files.check_space(owner, &QUOTA).await?;
+      reserve(&pool, owner, 1).await?;
+      let result = files.check_space(owner, &QUOTA).await;
+      assert!(
+        matches!(result, Err(DomainError::OwnerQuotaExceeded)),
+        "{result:?}"
+      );
+    }
+
+    // 40 of the 100 bytes for all guests are used above
+    reserve(&pool, &guest(), 40).await?;
+    files.check_space(&guest(), &QUOTA).await?;
+    reserve(&pool, &guest(), 20).await?;
+    let result = files.check_space(&guest(), &QUOTA).await;
+    assert!(
+      matches!(result, Err(DomainError::GuestQuotaExceeded)),
+      "{result:?}"
+    );
 
     Ok(())
   }
@@ -306,7 +268,7 @@ mod test_files_quota {
       let file = sized_file(job.id, 40);
       let key = file.path.clone();
 
-      let id = service.store(&owner, file, &source).await?;
+      let id = service.store(&owner, file, &source).await?.id;
       assert!(is_stored(&pool, id).await);
       assert_eq!(storage.read(&key).await?.size, 40);
     }
@@ -339,7 +301,10 @@ mod test_files_quota {
     let owner = guest();
     let job = create_job(&PostgresJobRepository::new(pool.clone()), &owner).await;
 
-    let result = service(&pool, StubStorage::new(OnPut::Full), QUOTA)
+    let storage =
+      StubStorage::new(|| async { Err(StorageError::Full("quota reached".to_string())) });
+
+    let result = service(&pool, storage, QUOTA)
       .store(&owner, sized_file(job.id, 40), &source(&dir, 40))
       .await;
 
@@ -360,11 +325,22 @@ mod test_files_quota {
     // A guest, so that both locks are covered
     let owner = guest();
     let job = create_job(&PostgresJobRepository::new(pool.clone()), &owner).await;
-    let storage = StubStorage::new(OnPut::ReserveForSameOwner(pool.clone(), owner.clone()));
+    let (stub_pool, stub_owner) = (pool.clone(), owner.clone());
+    let storage = StubStorage::new(move || {
+      let (pool, owner) = (stub_pool.clone(), stub_owner.clone());
+      async move {
+        timeout(Duration::from_secs(5), reserve(&pool, &owner, 1))
+          .await
+          .expect("locks are released before the upload")
+          .unwrap();
+        Ok(())
+      }
+    });
 
     let id = service(&pool, storage, QUOTA)
       .store(&owner, sized_file(job.id, 10), &source(&dir, 10))
-      .await?;
+      .await?
+      .id;
     assert!(is_stored(&pool, id).await);
 
     Ok(())
@@ -377,7 +353,17 @@ mod test_files_quota {
     let dir = TempDir::new()?;
     let owner = guest();
     let job = create_job(&PostgresJobRepository::new(pool.clone()), &owner).await;
-    let storage = StubStorage::new(OnPut::DeleteJob(pool.clone(), owner.clone(), job.id));
+    let (stub_pool, stub_owner) = (pool.clone(), owner.clone());
+    let storage = StubStorage::new(move || {
+      let (jobs, owner) = (
+        PostgresJobRepository::new(stub_pool.clone()),
+        stub_owner.clone(),
+      );
+      async move {
+        assert!(jobs.delete(&owner, job.id).await.unwrap());
+        Ok(())
+      }
+    });
 
     let result = service(&pool, storage.clone(), QUOTA)
       .store(&owner, sized_file(job.id, 10), &source(&dir, 10))
