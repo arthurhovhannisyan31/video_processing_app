@@ -22,6 +22,8 @@ use video_processing_server::features::files::repository::PostgresFileRepository
 use video_processing_server::features::files::service::FileService;
 use video_processing_server::features::jobs::model::Owner;
 use video_processing_server::features::jobs::repository::PostgresJobRepository;
+use video_processing_server::features::jobs::service::JobService;
+use video_processing_server::features::jobs::state::JobState;
 use video_processing_server::features::system::state::SystemState;
 use video_processing_server::features::video::service::VideoService;
 use video_processing_server::features::video::state::VideoState;
@@ -85,11 +87,9 @@ async fn build_test_router(
       token_ttl: app_config.password_reset_ttl,
     },
   );
-  let file_service = FileService::new(
-    Arc::new(PostgresFileRepository::new(pool.clone())),
-    storage.clone(),
-    app_config.quota,
-  );
+  let jobs_repo = Arc::new(PostgresJobRepository::new(pool.clone()));
+  let files_repo = Arc::new(PostgresFileRepository::new(pool.clone()));
+  let file_service = FileService::new(files_repo.clone(), storage.clone(), app_config.quota);
   let app_state = AppState {
     auth_state: Arc::new(AuthState {
       auth_service,
@@ -98,9 +98,12 @@ async fn build_test_router(
     video_state: Arc::from(VideoState {
       video_service: VideoService::new(
         app_config.video.max_concurrent_jobs,
-        Arc::new(PostgresJobRepository::new(pool.clone())),
+        jobs_repo.clone(),
         file_service,
       ),
+    }),
+    job_state: Arc::new(JobState {
+      job_service: JobService::new(jobs_repo, files_repo, app_config.guest_retention),
     }),
     app_config: Arc::new(app_config),
     system_state: Arc::new(SystemState {

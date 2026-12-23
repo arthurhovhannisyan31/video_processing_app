@@ -66,6 +66,9 @@ All routes are nested under `/api`.
 | POST   | `/auth/password/reset`  | Set a new password with a reset token (`204`)                               |
 | POST   | `/video/inspect`        | Upload a video (`video` field), inspect it, store it as a new job           |
 | POST   | `/video/jobs`           | Upload a video with processing options, run `ffmpeg`, return the file       |
+| GET    | `/video/jobs`           | List your jobs, newest first (`limit` 1-100, default 20; `offset`)          |
+| GET    | `/video/jobs/{id}`      | A job with its files and inspection data                                    |
+| GET    | `/video/jobs/{id}/logs` | Steps of a job, oldest first                                                |
 | GET/WS | `/video/ws`             | WebSocket for live job progress (`VideoStateProgress` messages)             |
 
 Notes:
@@ -93,7 +96,12 @@ Notes:
   to show, logs the failed step, and keeps today's status codes. A job deleted during the upload gives `404` and leaves
   nothing stored. The client's file name is only shown: control characters and directories are removed, it is cut to
   255 characters, and the temp file and object key (`jobs/{job_id}/source.mp4`) never use it.
-- `/video/jobs` reuses cached inspection metadata (keyed by file name + owner) to compute progress, and runs
+- The job read routes (`features/jobs/routes.rs`) only show jobs of the current owner. Any other id, including one that
+  isn't a UUID, gives `404`; invalid paging gives `400`. `total` counts all jobs of the owner. Jobs carry `owner` (`user`
+  or `guest`), and guest jobs `expires_at`: the last status change plus `BACKEND_GUEST_RETENTION_HOURS`. Files carry
+  `is_available`, which is `false` while they are being stored and once they have expired; storage paths are never
+  returned. New uploads shift the pages, so clients that load more should drop duplicates by job id.
+- `POST /video/jobs` reuses cached inspection metadata (keyed by file name + owner) to compute progress, and runs
   `ffprobe` itself on a cache miss.
 - Supported input: `.mp4` files. `/video/jobs` takes the multipart fields `video`, `operation` (`compress`), `codec`,
   `preset`, `quality` and `format`; `preset` and `quality` depend on the codec, so they must come after `codec`.
@@ -103,8 +111,8 @@ Notes:
   - Output formats: `mp4`, `mkv`, `mov`, `webm`. The output file name uses the requested format's extension.
 - Password reset tokens are stored hashed, expire after `BACKEND_PASSWORD_RESET_TTL_MIN` minutes (default 30), and can
   be requested at most once per minute per user. A successful reset invalidates JWTs issued before it.
-- The two video POST routes enforce a max upload body size. In production, auth and video routes are rate limited per IP via
-  `tower_governor`.
+- The two video POST routes enforce a max upload body size. In production, auth routes, the video POST
+  routes and `/video/ws` are rate limited per IP via `tower_governor`; the job read routes aren't.
 
 ## Prerequisites
 

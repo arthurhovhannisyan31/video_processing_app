@@ -43,6 +43,43 @@ mod test_rate_limiter {
   }
 
   #[sqlx::test()]
+  async fn test_job_reads_are_not_rate_limited(pool: PgPool) -> Result<(), ApplicationError> {
+    let rate_limit_size: u64 = 2;
+    unsafe {
+      env::set_var("IS_PRODUCTION", "true");
+      env::set_var("BACKEND_VIDEO_RATE_LIMIT_SIZE", rate_limit_size.to_string());
+    }
+
+    let router = setup_router(pool).await?;
+    let server = TestServer::new(router);
+    let jobs_route = with_base_route(routes::VIDEO_JOBS);
+
+    for _ in 0..rate_limit_size + 3 {
+      let response = server
+        .get(&jobs_route)
+        .add_header("X-Forwarded-For", "0.0.0.0")
+        .await;
+      assert_eq!(response.status_code(), StatusCode::OK);
+    }
+
+    // POST on the same path still is, and the reads didn't use up its quota
+    for _ in 0..rate_limit_size {
+      let response = server
+        .post(&jobs_route)
+        .add_header("X-Forwarded-For", "0.0.0.0")
+        .await;
+      assert_ne!(response.status_code(), StatusCode::TOO_MANY_REQUESTS);
+    }
+    let response = server
+      .post(&jobs_route)
+      .add_header("X-Forwarded-For", "0.0.0.0")
+      .await;
+    assert_eq!(response.status_code(), StatusCode::TOO_MANY_REQUESTS);
+
+    Ok(())
+  }
+
+  #[sqlx::test()]
   async fn test_video_rate_limiter_period(pool: PgPool) -> Result<(), ApplicationError> {
     let rate_limit_size: u64 = 10;
     let rate_limit_period: u64 = 1;

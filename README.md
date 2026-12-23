@@ -24,6 +24,7 @@ It's a monorepo with a Rust API server and a Next.js web client:
 
 - **Inspect:** upload a video, read its streams, codecs, duration and size via `ffprobe`, and keep it as a job
 - **Process:** compress or convert with H.264 or VP9, output to MP4, MKV, MOV or WebM, with preset and quality options
+- **History:** list your jobs with their status, files and steps, as a user or a guest
 - **Live progress:** job progress is parsed from `ffmpeg` output and pushed to the browser over a WebSocket
 - **Accounts:** sign up, sign in, and reset a forgotten password by email
 
@@ -63,7 +64,7 @@ It's a monorepo with a Rust API server and a Next.js web client:
 
 ### Security and limits
 
-- Per-IP rate limiting on auth and video routes with `tower_governor` (production only). A background Tokio task clears
+- Per-IP rate limiting on auth, upload, processing and WebSocket routes with `tower_governor` (production only). A background Tokio task clears
   stale limiter entries.
 - nginx caps the upload size and the number of WebSocket connections per IP.
 - Passwords are hashed with argon2. Login checks a dummy hash when the user doesn't exist, so response time doesn't

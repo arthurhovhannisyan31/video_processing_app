@@ -27,10 +27,12 @@ pub trait FileRepository: Send + Sync {
   async fn check_space(&self, owner: &Owner, quota: &QuotaConfig) -> Result<(), DomainError>;
   /// Confirms a reservation once its object is stored. Returns `false` if the row is gone.
   async fn mark_stored(&self, id: FileId) -> Result<bool, DomainError>;
-  async fn find_for_job(
+  /// Files of all the given jobs, reservations and deleted files included; the source of a job comes
+  /// before its output. Files of another owner are left out.
+  async fn find_for_jobs(
     &self,
     owner: &Owner,
-    job_id: JobId,
+    job_ids: &[JobId],
   ) -> Result<Vec<StoredFile>, DomainError>;
   /// Removes a row, for example a reservation whose upload failed
   async fn delete(&self, id: FileId) -> Result<bool, DomainError>;
@@ -169,12 +171,13 @@ impl FileRepository for PostgresFileRepository {
     Ok(updated.is_some())
   }
 
-  async fn find_for_job(
+  async fn find_for_jobs(
     &self,
     owner: &Owner,
-    job_id: JobId,
+    job_ids: &[JobId],
   ) -> Result<Vec<StoredFile>, DomainError> {
     let (user_id, guest_session_id) = owner.columns();
+    let job_ids: Vec<Uuid> = job_ids.iter().map(|id| id.0).collect();
 
     let rows = sqlx::query_as!(
       FileRow,
@@ -183,16 +186,16 @@ impl FileRepository for PostgresFileRepository {
           kind as "kind: FileKind", name, size_bytes, mime_type, meta, path, stored_at,
           deleted_at, created_at
         FROM files
-        WHERE job_id = $1 AND (user_id = $2 OR guest_session_id = $3)
-        ORDER BY kind DESC
+        WHERE job_id = ANY($1) AND (user_id = $2 OR guest_session_id = $3)
+        ORDER BY job_id, kind DESC
       "#,
-      job_id as _,
+      &job_ids,
       user_id,
       guest_session_id,
     )
     .fetch_all(&self.pool)
     .await
-    .inspect_err(|err| error!(job_id = %job_id, error = %err, "Failed to find job files"))?;
+    .inspect_err(|err| error!(%owner, error = %err, "Failed to find job files"))?;
 
     rows.into_iter().map(StoredFile::try_from).collect()
   }

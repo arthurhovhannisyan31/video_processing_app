@@ -36,14 +36,14 @@ mod test_files_repository {
 
     assert!(files.mark_stored(file.id).await?);
     assert!(!files.mark_stored(file.id).await?);
-    let found = files.find_for_job(&owner, job.id).await?;
+    let found = files.find_for_jobs(&owner, &[job.id]).await?;
     assert_eq!(found.len(), 1);
     assert!(found[0].stored_at.is_some());
-    assert!(files.find_for_job(&other, job.id).await?.is_empty());
+    assert!(files.find_for_jobs(&other, &[job.id]).await?.is_empty());
 
     assert!(files.delete(file.id).await?);
     assert!(!files.delete(file.id).await?);
-    assert!(files.find_for_job(&owner, job.id).await?.is_empty());
+    assert!(files.find_for_jobs(&owner, &[job.id]).await?.is_empty());
 
     Ok(())
   }

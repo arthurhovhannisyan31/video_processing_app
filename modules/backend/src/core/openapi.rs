@@ -5,6 +5,7 @@ use crate::features::auth::constants::{ACCESS_TOKEN_COOKIE, SESSION_COOKIE_NAME}
 use crate::features::auth::routes::{
   __path_forgot_password, __path_login, __path_register, __path_reset_password,
 };
+use crate::features::jobs::routes::{__path_get_job, __path_get_job_logs, __path_list_jobs};
 use crate::features::system::routes::{__path_health, __path_openapi};
 use crate::features::video::model::VideoStateProgress;
 use crate::features::video::routes::{
@@ -39,6 +40,9 @@ allowed `Origin` when they change state or open a WebSocket, otherwise they get 
     openapi,
     inspect_video,
     process_video,
+    list_jobs,
+    get_job,
+    get_job_logs,
     websocket_handler
   ),
   components(schemas(VideoStateProgress)),

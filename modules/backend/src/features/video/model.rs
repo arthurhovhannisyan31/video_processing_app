@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// Inspection data, also stored as `meta` of the file
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct MediaMetadata {
   pub duration_seconds: f64,
   pub file_size_bytes: i64,
