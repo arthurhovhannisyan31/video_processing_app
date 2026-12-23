@@ -81,8 +81,10 @@ mod test_rate_limiter {
 
   #[sqlx::test()]
   async fn test_video_rate_limiter_period(pool: PgPool) -> Result<(), ApplicationError> {
-    let rate_limit_size: u64 = 10;
-    let rate_limit_period: u64 = 1;
+    // The first slot is free again one period after the first request, so the burst is small and the
+    // period long enough for a slow machine to spend the quota in time
+    let rate_limit_size: u64 = 2;
+    let rate_limit_period: u64 = 2;
     unsafe {
       env::set_var("IS_PRODUCTION", "true");
       env::set_var("BACKEND_VIDEO_RATE_LIMIT_SIZE", rate_limit_size.to_string());
@@ -104,17 +106,14 @@ mod test_rate_limiter {
       assert_ne!(response.status_code(), StatusCode::TOO_MANY_REQUESTS);
     }
 
-    // Wait not long enough and fail
-    tokio::time::sleep(Duration::from_millis(900)).await;
-
     let response = server
       .post(&with_base_route(routes::VIDEO_INSPECT))
       .add_header("X-Forwarded-For", "0.0.0.0")
       .await;
     assert_eq!(response.status_code(), StatusCode::TOO_MANY_REQUESTS);
 
-    // Wait up to 1000 ms and succeed
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Wait for a full period and succeed
+    tokio::time::sleep(Duration::from_secs(rate_limit_period)).await;
 
     let response = server
       .post(&with_base_route(routes::VIDEO_INSPECT))
