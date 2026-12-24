@@ -1,17 +1,11 @@
-mod core;
-mod features;
-mod http;
-mod router;
-
-use core::app_config::AppConfig;
-use core::app_state::AppState;
-use core::database::{create_db_pool, run_migrations};
-use core::error::ServerError;
-use core::governor::rate_limiters_cleanup;
-use core::logging::init_logging;
-use core::session::build_session_store;
-
-use http::init_http_server;
+use video_processing_server::core::app_config::AppConfig;
+use video_processing_server::core::app_state::AppState;
+use video_processing_server::core::database::{create_db_pool, run_migrations};
+use video_processing_server::core::error::ServerError;
+use video_processing_server::core::governor::rate_limiters_cleanup;
+use video_processing_server::core::logging::init_logging;
+use video_processing_server::core::session::build_session_store;
+use video_processing_server::http::init_http_server;
 
 fn main() -> Result<(), ServerError> {
   init_logging()?;

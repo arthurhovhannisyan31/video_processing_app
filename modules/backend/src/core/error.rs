@@ -74,6 +74,20 @@ pub enum DomainError {
   RangeNotSatisfiable { size: u64 },
   #[error("Job not found")]
   JobNotFound,
+  /// The variants up to `GuestJobLimitReached` say why a job can't be queued. Shown to the user
+  #[error("The video is still being uploaded. Try again once it is ready")]
+  JobNotReady,
+  #[error("The video is already queued or being processed")]
+  JobAlreadyQueued,
+  #[error("The video has already been processed. Upload it again to use other options")]
+  JobAlreadyDone,
+  #[error("The uploaded video isn't stored any more. Upload it again")]
+  JobSourceMissing,
+  #[error(
+    "Guests can process one video at a time. Wait until the current one is finished, or sign in to \
+     process several"
+  )]
+  GuestJobLimitReached,
   /// Shown to the user, like `GuestQuotaExceeded`
   #[error("You have used up your storage space. Delete some of your files and try again")]
   OwnerQuotaExceeded,
@@ -234,9 +248,13 @@ impl From<DomainError> for ApplicationError {
       }
       DomainError::FileExpired => ApplicationError::Gone(value.to_string()),
       DomainError::RangeNotSatisfiable { size } => ApplicationError::RangeNotSatisfiable { size },
-      DomainError::OwnerQuotaExceeded | DomainError::GuestQuotaExceeded => {
-        ApplicationError::Conflict(value.to_string())
-      }
+      DomainError::JobNotReady
+      | DomainError::JobAlreadyQueued
+      | DomainError::JobAlreadyDone
+      | DomainError::JobSourceMissing
+      | DomainError::GuestJobLimitReached
+      | DomainError::OwnerQuotaExceeded
+      | DomainError::GuestQuotaExceeded => ApplicationError::Conflict(value.to_string()),
       DomainError::UserNotFound(id) => {
         ApplicationError::NotFound(format!("User not found: {}", id))
       }

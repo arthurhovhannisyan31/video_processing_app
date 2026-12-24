@@ -10,10 +10,11 @@ mod test_video_body_limit {
   use axum_test::TestServer;
   use axum_test::multipart::{MultipartForm, Part};
   use sqlx::PgPool;
+  use uuid::Uuid;
   use video_processing_server::core::error::{ErrorBody, ServerError};
   use video_processing_server::router::routes;
 
-  use crate::utils::{setup_router, with_base_route};
+  use crate::utils::{processing_payload, setup_router, with_base_route};
 
   const MAX_BODY_SIZE: usize = 1024 * 1024;
 
@@ -88,10 +89,18 @@ mod test_video_body_limit {
   #[sqlx::test(fixtures("create_user"))]
   async fn test_process_body_over_limit(pool: PgPool) -> Result<(), ServerError> {
     let server = setup_server(pool).await?;
-    let file_bytes: &[u8] = include_bytes!("./fixtures/media/2_7_mb.mp4");
-    let form = video_form(file_bytes, "2_7_mb.mp4").add_text("operation", "compress");
+    let mut payload = processing_payload(&Uuid::new_v4().to_string());
+    payload["preset"] = "a".repeat(MAX_BODY_SIZE).into();
 
-    assert_body_too_large(server, routes::VIDEO_JOBS, form).await
+    let response = server
+      .post(&with_base_route(routes::VIDEO_JOBS))
+      .json(&payload)
+      .await;
+    assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
+    let message = response.json::<ErrorBody>().message;
+    assert!(message.contains("length limit exceeded"), "{message}");
+
+    Ok(())
   }
 
   #[sqlx::test(fixtures("create_user"))]

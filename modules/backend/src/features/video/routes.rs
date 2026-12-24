@@ -1,8 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::WebSocket;
 use axum::extract::{DefaultBodyLimit, Multipart, State, WebSocketUpgrade};
+use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::{any, post};
@@ -16,11 +18,12 @@ use crate::core::app_state::AppState;
 use crate::core::error::{ApplicationError, ErrorBody, ServerError};
 use crate::core::governor::build_rate_limiter_config;
 use crate::features::auth::owner::resolve_owner;
+use crate::features::jobs::dto::JobDetailsResponse;
 use crate::features::jobs::model::Owner;
+use crate::features::jobs::state::JobState;
 use crate::features::video::inspect::dto::VideoInspectionResponse;
 use crate::features::video::model::VideoStateProgress;
-use crate::features::video::process::configs::mime_type;
-use crate::features::video::spec::{InspectVideoPayload, ProcessVideoPayload, ProcessedVideoFile};
+use crate::features::video::spec::{InspectVideoPayload, ProcessVideoPayload};
 use crate::features::video::state::VideoState;
 use crate::router::routes;
 
@@ -101,49 +104,40 @@ pub async fn inspect_video(
 #[utoipa::path(
   post,
   path = routes::VIDEO_JOBS,
-  description = "Processes an uploaded video. Open to signed-in users and guests.",
+  description = "Queues a stored video for processing and returns straight away. A failed job can be \
+queued again. Open to signed-in users and guests; a guest can have one queued or running job.",
   security(
     ("bearer_auth" = []),
     ("access_token_cookie" = []),
     ("guest_session" = []),
     ()
   ),
-  request_body(
-      content = ProcessVideoPayload,
-      content_type = "multipart/form-data"
-  ),
+  request_body = ProcessVideoPayload,
   responses(
-    (
-      status = OK,
-      description = "Processed video file. Progress is pushed to the owner's WebSocket.",
-      content(
-        (inline(ProcessedVideoFile) = mime_type::MP4),
-        (inline(ProcessedVideoFile) = mime_type::MKV),
-        (inline(ProcessedVideoFile) = mime_type::WEBM),
-        (inline(ProcessedVideoFile) = mime_type::MOV),
-      ),
-      headers(("Content-Disposition" = String, description = "attachment; filename=\"<name>\""))
-    ),
-    (status = BAD_REQUEST, description = "Invalid form data or unsupported argument", body = ErrorBody),
+    (status = ACCEPTED, description = "The queued job", body = JobDetailsResponse),
+    (status = BAD_REQUEST, description = "Invalid or too large body, unsupported option or combination of options", body = ErrorBody),
     (status = UNAUTHORIZED, description = "JWT is invalid, expired or issued before the last password change"),
     (status = FORBIDDEN, description = "Cookie-authenticated request from a missing or disallowed Origin"),
-    (status = PAYLOAD_TOO_LARGE, description = "Request body exceeds the configured size limit"),
+    (status = NOT_FOUND, description = "File doesn't exist, isn't a source file or belongs to another owner", body = ErrorBody),
+    (status = CONFLICT, description = "Job can't be queued in its current status, its source isn't stored, or a guest already has an active job", body = ErrorBody),
+    (status = GONE, description = "Job has expired and its file was deleted", body = ErrorBody),
     (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded (production only)"),
     (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = ErrorBody)
   )
 )]
 pub async fn process_video(
-  State(app_config): State<Arc<AppConfig>>,
-  State(video_state): State<Arc<VideoState>>,
+  State(job_state): State<Arc<JobState>>,
   owner: Owner,
-  media_data: Multipart,
+  payload: Result<Json<ProcessVideoPayload>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApplicationError> {
-  Ok(
-    video_state
-      .video_service
-      .process(media_data, &owner, &app_config.video)
-      .await?,
-  )
+  let Json(payload) = payload.map_err(|err| ApplicationError::BadRequest(err.body_text()))?;
+  let options = payload.parse_options()?.to_json();
+  let job = job_state
+    .job_service
+    .enqueue(&owner, payload.file_id, options)
+    .await?;
+
+  Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
 #[utoipa::path(

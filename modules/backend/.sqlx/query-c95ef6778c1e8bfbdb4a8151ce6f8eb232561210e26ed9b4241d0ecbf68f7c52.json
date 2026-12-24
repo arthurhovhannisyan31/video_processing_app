@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT jobs.id as \"id: JobId\", jobs.status as \"status: JobStatus\",\n          (files.stored_at IS NOT NULL AND files.deleted_at IS NULL) as \"is_source_stored!\"\n        FROM files\n        JOIN jobs ON jobs.id = files.job_id\n        WHERE files.id = $1 AND files.kind = $2\n          AND (jobs.user_id = $3 OR jobs.guest_session_id = $4)\n        FOR UPDATE OF jobs\n      ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: JobId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status: JobStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_source_stored!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "c95ef6778c1e8bfbdb4a8151ce6f8eb232561210e26ed9b4241d0ecbf68f7c52"
+}

@@ -4,16 +4,66 @@ use std::str::FromStr;
 use crate::core::error::{InputError, ServerError};
 use crate::features::video::process::configs::{codec, extension, mime_type, muxer, operation};
 
-#[derive(Debug)]
-pub struct ProcessVideoMeta {
-  pub file_name: String,
-  pub local_path: String,
+/// Validated options of a processing job. Every combination that parses can be muxed by `ffmpeg`
+#[derive(Debug, PartialEq)]
+pub struct ProcessingOptions {
   pub operation: Operation,
   pub codec: Codec,
-  // preset depends on codec field and should be listed in request payload after codec
   pub preset: Preset,
   pub quality: Quality,
   pub format: VideoFormat,
+}
+
+impl ProcessingOptions {
+  pub fn parse(
+    operation: &str,
+    codec: &str,
+    preset: &str,
+    quality: &str,
+    format: &str,
+  ) -> Result<Self, ServerError> {
+    let operation = Operation::from_str(operation)?;
+    let codec = Codec::from_str(codec)?;
+    let preset = Preset::get_by_codec(preset, &codec)?;
+    let quality = Quality::from_str(quality, &codec)?;
+    let format = VideoFormat::from_str(format)?;
+
+    let required_codec = match format.extension {
+      Extension::Webm => Some(Codec::VP9),
+      Extension::Mov => Some(Codec::X264),
+      Extension::Mp4 | Extension::Mkv => None,
+    };
+    if let Some(required) = required_codec
+      && required != codec
+    {
+      Err(InputError::DataError(format!(
+        "Format '{}' supports only the {required} codec",
+        format.extension
+      )))?;
+    }
+
+    Ok(Self {
+      operation,
+      codec,
+      preset,
+      quality,
+      format,
+    })
+  }
+
+  /// Value of the `jobs.options` column, with the same names and values as the request. `preset` is
+  /// null for codecs that ignore it
+  pub fn to_json(&self) -> serde_json::Value {
+    let preset = Some(&self.preset.0).filter(|preset| !preset.is_empty());
+
+    serde_json::json!({
+      "operation": self.operation.to_string(),
+      "codec": self.codec.to_string(),
+      "preset": preset,
+      "quality": self.quality.to_string(&self.codec),
+      "format": self.format.extension.to_string(),
+    })
+  }
 }
 
 #[derive(Debug)]
@@ -74,6 +124,14 @@ impl FromStr for Operation {
       _ => Err(InputError::DataError(format!(
         "Operation is not supported: {s}"
       )))?,
+    }
+  }
+}
+
+impl Display for Operation {
+  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Compress => write!(f, "{}", operation::COMPRESS),
     }
   }
 }

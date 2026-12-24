@@ -72,6 +72,8 @@ username/email becomes `UserAlreadyExists`, and by `JobRepository` (`features/jo
 `FileAlreadyExists`. `FileRepository::reserve` returns the two quota errors. Their text is shown to the user and tells
 them what to do, so it can also be stored as a job's error. `JobNotFound` means the job was deleted while it was worked
 on, for example during an upload; writing a log for a missing job returns it too.
+`JobRepository::enqueue` returns `FileNotFound`, `FileExpired`, or one of the five errors that say why a job can't be
+queued; their text is shown to the user.
 
 A failed upload stores the reason in the job and its log (`get_failure_message` in `features/video/inspect/utils.rs`):
 input errors keep their message, quota and storage-full errors their user message, and everything else, including
@@ -87,6 +89,7 @@ input errors keep their message, quota and storage-full errors their user messag
 | `FileNotFound`       | `ApplicationError::NotFound`         |
 | `FileExpired`        | `ApplicationError::Gone`             |
 | `RangeNotSatisfiable { size }` | `ApplicationError::RangeNotSatisfiable` |
+| `JobNotReady`, `JobAlreadyQueued`, `JobAlreadyDone`, `JobSourceMissing`, `GuestJobLimitReached` | `ApplicationError::Conflict` |
 | `OwnerQuotaExceeded` | `ApplicationError::Conflict`         |
 | `GuestQuotaExceeded` | `ApplicationError::Conflict`         |
 | `UserNotFound(id)`   | `ApplicationError::NotFound`         |

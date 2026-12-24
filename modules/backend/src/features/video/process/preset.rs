@@ -3,21 +3,20 @@ use std::sync::OnceLock;
 
 use crate::core::error::ServerError;
 use crate::features::video::process::configs::codec;
-use crate::features::video::process::types::{Codec, Operation, ProcessVideoMeta};
+use crate::features::video::process::types::{Codec, Operation, ProcessingOptions};
 
-type ArgsBuilderFn = fn(&ProcessVideoMeta) -> Result<Vec<String>, ServerError>;
+type ArgsBuilderFn = fn(&ProcessingOptions) -> Result<Vec<String>, ServerError>;
 type ArgsBuilderMap = HashMap<Codec, ArgsBuilderFn>;
 pub static ARGS_BUILDER_MAP: OnceLock<ArgsBuilderMap> = OnceLock::new();
 
-pub fn get_x264_preset(meta: &ProcessVideoMeta) -> Result<Vec<String>, ServerError> {
-  let ProcessVideoMeta {
+pub fn get_x264_preset(options: &ProcessingOptions) -> Result<Vec<String>, ServerError> {
+  let ProcessingOptions {
     operation,
     codec,
     preset,
     quality,
     format,
-    ..
-  } = meta;
+  } = options;
 
   match operation {
     Operation::Compress => Ok(codec::x264::build_args(
@@ -28,14 +27,14 @@ pub fn get_x264_preset(meta: &ProcessVideoMeta) -> Result<Vec<String>, ServerErr
   }
 }
 
-pub fn get_vp9_preset(meta: &ProcessVideoMeta) -> Result<Vec<String>, ServerError> {
-  let ProcessVideoMeta {
+pub fn get_vp9_preset(options: &ProcessingOptions) -> Result<Vec<String>, ServerError> {
+  let ProcessingOptions {
     operation,
     codec,
     quality,
     format,
     ..
-  } = meta;
+  } = options;
 
   match operation {
     Operation::Compress => Ok(codec::vp9::build_args(quality.to_string(codec), format)),

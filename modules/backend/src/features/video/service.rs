@@ -5,19 +5,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Body;
 use axum::extract::Multipart;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
-use axum::http::Response;
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::RwLock;
 use tempfile::TempDir;
 use tokio::io;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
-use crate::core::app_config::VideoConfig;
 use crate::core::error::{DomainError, ServerError};
 use crate::core::hash::calculate_hash;
 use crate::features::files::model::{FileKind, NewStoredFile, StoredFile, object_key};
@@ -28,21 +25,17 @@ use crate::features::jobs::model::{
 use crate::features::jobs::repository::JobRepository;
 use crate::features::video::cache::{MediaDataCache, build_media_data_cache};
 use crate::features::video::constants::SOURCE_EXTENSION;
-use crate::features::video::helpers::{build_output_meta, get_file_duration};
+use crate::features::video::inspect;
 use crate::features::video::inspect::dto::VideoInspectionResponse;
 use crate::features::video::inspect::utils::{get_display_file_name, get_failure_message};
 use crate::features::video::model::{MediaMetadata, VideoStateProgress};
-use crate::features::video::process::configs::{OUTPUT_PATH_SUFFIX, mime_type};
-use crate::features::video::process::helpers::get_args;
-use crate::features::video::{inspect, process};
+use crate::features::video::process::configs::mime_type;
 
 pub type VideoWsConnectionsMap = RwLock<HashMap<Owner, mpsc::Sender<VideoStateProgress>>>;
 
 pub struct VideoService {
   pub connections_map: VideoWsConnectionsMap,
   pub media_data_cache: MediaDataCache,
-  // Limits parallel ffmpeg jobs so they don't compete for the same CPUs
-  jobs_semaphore: Semaphore,
   jobs: Arc<dyn JobRepository>,
   files: Arc<FileService>,
 }
@@ -55,15 +48,10 @@ struct InspectedUpload {
 }
 
 impl VideoService {
-  pub fn new(
-    max_concurrent_jobs: usize,
-    jobs: Arc<dyn JobRepository>,
-    files: Arc<FileService>,
-  ) -> Self {
+  pub fn new(jobs: Arc<dyn JobRepository>, files: Arc<FileService>) -> Self {
     Self {
       connections_map: RwLock::new(HashMap::new()),
       media_data_cache: build_media_data_cache(),
-      jobs_semaphore: Semaphore::new(max_concurrent_jobs),
       jobs,
       files,
     }
@@ -229,52 +217,6 @@ impl VideoService {
     }
 
     err
-  }
-
-  pub async fn process(
-    &self,
-    media_data: Multipart,
-    owner: &Owner,
-    video_config: &VideoConfig,
-  ) -> Result<Response<Body>, ServerError> {
-    let temp_dir = create_temp_dir()?;
-    let process_meta = process::form_data_reader::read(media_data, temp_dir.path()).await?;
-    let output_meta = build_output_meta(
-      &process_meta.local_path,
-      OUTPUT_PATH_SUFFIX,
-      &process_meta.format.extension,
-    )?;
-    let ffmpeg_args = get_args(
-      &process_meta,
-      &output_meta.path,
-      video_config.ffmpeg_threads,
-    )?;
-    let duration = get_file_duration(
-      &process_meta.file_name,
-      owner,
-      &process_meta.local_path,
-      &self.media_data_cache,
-      video_config.inspect_timeout,
-    )
-    .await?;
-
-    let job_permit = self
-      .jobs_semaphore
-      .acquire()
-      .await
-      .map_err(|err| ServerError::Processing(format!("Jobs semaphore closed: {err}")))?;
-    process::ffmpeg_runner::process_file(
-      ffmpeg_args,
-      &process_meta.file_name,
-      &self.connections_map,
-      owner,
-      duration,
-      video_config.process_timeout,
-    )
-    .await?;
-    drop(job_permit);
-
-    process::build_response::build_response(&output_meta, &process_meta.format.mime_type).await
   }
 
   pub async fn handle_socket(&self, socket: WebSocket, owner: Owner) {
