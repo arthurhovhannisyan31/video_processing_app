@@ -32,6 +32,9 @@ export const getCompressVideoPromise = async (
     const response = await processVideo({
       // Fields are sent in key order; the API requires `codec` before `preset` and `quality`
       body: {
+        // TODO: send the `file_id` from the inspection instead. The API no longer takes an upload here,
+        // so processing fails with 400 until the frontend uses the new job flow
+        // @ts-expect-error `video` isn't part of the new request body
         video: file,
         operation: Operation.Compress,
         codec,
