@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n      SELECT EXISTS (\n        SELECT 1 FROM jobs\n        WHERE (user_id = $1 OR guest_session_id = $2) AND status IN ($3, $4)\n      ) as \"is_active!\"\n    ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a7b756eab80bd338eff630fca6c903743ba737722f672c6664b3640223596d82"
+}

@@ -30,7 +30,7 @@ src/
 ├── features/
 │   ├── auth/                 # register/login, password forgot/reset, user model & repository, JWT + owner middleware
 │   ├── files/                # quotas, storing files, preview and download
-│   ├── jobs/                 # job model & repository, list/details/logs endpoints
+│   ├── jobs/                 # job model & repository, list/details/logs endpoints, queueing
 │   ├── system/               # health, readiness, openapi endpoints
 │   └── video/                # video feature
 │       ├── inspect/          # ffprobe integration: read upload, run ffprobe, map output
@@ -67,7 +67,7 @@ All routes are nested under `/api`.
 | POST   | `/auth/password/forgot` | Email a password reset link if the user exists (always `202`)               |
 | POST   | `/auth/password/reset`  | Set a new password with a reset token (`204`)                               |
 | POST   | `/video/inspect`        | Upload a video (`video` field), inspect it, store it as a new job           |
-| POST   | `/video/jobs`           | Upload a video with processing options, run `ffmpeg`, return the file       |
+| POST   | `/video/jobs`           | Queue a stored video for processing (JSON), returns the job (`202`)         |
 | GET    | `/video/jobs`           | List your jobs, newest first (`limit` 1-100, default 20; `offset`)          |
 | GET    | `/video/jobs/{id}`      | A job with its files and inspection data                                    |
 | GET    | `/video/jobs/{id}/logs` | Steps of a job, oldest first                                                |
@@ -110,14 +110,17 @@ Notes:
   another owner give `404`, an expired one `410`. A stored row without its object is logged as an error and gives `500`.
   Reads from storage have no total time limit, only one for each wait on storage, so slow and paused clients aren't cut
   off.
-- `POST /video/jobs` reuses cached inspection metadata (keyed by file name + owner) to compute progress, and runs
-  `ffprobe` itself on a cache miss.
-- Supported input: `.mp4` files. `/video/jobs` takes the multipart fields `video`, `operation` (`compress`), `codec`,
-  `preset`, `quality` and `format`; `preset` and `quality` depend on the codec, so they must come after `codec`.
+- `POST /video/jobs` takes JSON: `file_id` (the job's source file, from the inspection), `operation` (`compress`),
+  `codec`, `preset`, `quality` and `format`. It queues the job and returns it with `202`. Only a `ready` job, or an
+  `error` one whose source is still stored, can be queued; an expired job gives `410`, every other status `409`. An
+  unknown file, an output file and another owner's file give `404`. A guest can have one queued or running job, a second
+  one gives `409`. Invalid options give `400` and leave the job unchanged. **There are no workers yet, so queued jobs
+  wait.**
+- Supported input: `.mp4` files. Options:
   - **H.264** (`libx264` + AAC 128k): quality high/standard/low = CRF 18/23/28, preset fast/medium/slow =
     `superfast`/`medium`/`slow`.
-  - **VP9** (`libvpx-vp9` + Opus 128k): quality high/standard/low = CRF 24/31/38.
-  - Output formats: `mp4`, `mkv`, `mov`, `webm`. The output file name uses the requested format's extension.
+  - **VP9** (`libvpx-vp9` + Opus 128k): quality high/standard/low = CRF 24/31/38. `preset` must be sent, but is ignored.
+  - Output formats: `mp4`, `mkv`, `mov`, `webm`. `webm` needs VP9 and `mov` needs H.264. The output file name uses the requested format's extension.
 - Password reset tokens are stored hashed, expire after `BACKEND_PASSWORD_RESET_TTL_MIN` minutes (default 30), and can
   be requested at most once per minute per user. A successful reset invalidates JWTs issued before it.
 - The two video POST routes enforce a max upload body size. In production, auth routes, the video POST
@@ -150,7 +153,7 @@ Key variables:
 | `BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC` / `BACKEND_VIDEO_RATE_LIMIT_SIZE` | video rate limiter period/burst, production only (default 60 / 100)     |
 | `BACKEND_VIDEO_INSPECT_TIMEOUT` / `BACKEND_VIDEO_PROCESS_TIMEOUT`       | `ffprobe`/`ffmpeg` timeouts in seconds (default 20 / 300)               |
 | `BACKEND_VIDEO_FFMPEG_THREADS`                                          | encoder threads per ffmpeg job (default: available CPUs / cgroup quota) |
-| `BACKEND_VIDEO_MAX_CONCURRENT_JOBS`                                     | ffmpeg jobs running at once, extra jobs wait for a slot (default 2)     |
+| `BACKEND_VIDEO_MAX_CONCURRENT_JOBS`                                     | ffmpeg jobs running at once; not used until the workers exist           |
 | `BACKEND_VIDEO_MOCK_PASSWORD_HASH`                                      | dummy hash used to defend login against user-enumeration timing attacks |
 | `BACKEND_FRONTEND_URL`                                                  | frontend base URL used in reset links (default `http://localhost:3000`) |
 | `BACKEND_PASSWORD_RESET_TTL_MIN`                                        | reset token lifetime in minutes (default 30)                            |

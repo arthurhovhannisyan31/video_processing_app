@@ -60,11 +60,7 @@ impl AppState {
         jwt_service,
       }),
       video_state: Arc::from(VideoState {
-        video_service: VideoService::new(
-          app_config.video.max_concurrent_jobs,
-          jobs_repo.clone(),
-          file_service.clone(),
-        ),
+        video_service: VideoService::new(jobs_repo.clone(), file_service.clone()),
       }),
       file_state: Arc::new(FileState { file_service }),
       job_state: Arc::new(JobState {

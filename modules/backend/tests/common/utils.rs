@@ -5,7 +5,7 @@ use axum::http::header;
 use axum_test::TestServer;
 use cookie::CookieJar;
 use parking_lot::Mutex;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use video_processing_server::core::app_config::AppConfig;
 use video_processing_server::core::app_state::AppState;
@@ -101,11 +101,7 @@ async fn build_test_router(
       jwt_service,
     }),
     video_state: Arc::from(VideoState {
-      video_service: VideoService::new(
-        app_config.video.max_concurrent_jobs,
-        jobs_repo.clone(),
-        file_service.clone(),
-      ),
+      video_service: VideoService::new(jobs_repo.clone(), file_service.clone()),
     }),
     file_state: Arc::new(FileState { file_service }),
     job_state: Arc::new(JobState {
@@ -126,6 +122,20 @@ async fn build_test_router(
 #[allow(dead_code)]
 pub fn with_base_route(path: &str) -> String {
   format!("/api/{}", path.strip_prefix("/").unwrap())
+}
+
+/// Body of `POST /video/jobs` with valid options
+#[cfg(test)]
+#[allow(dead_code)]
+pub fn processing_payload(file_id: &str) -> Value {
+  json!({
+    "file_id": file_id,
+    "operation": "compress",
+    "codec": "libx264",
+    "preset": "medium",
+    "quality": "23",
+    "format": "mp4",
+  })
 }
 
 #[cfg(test)]

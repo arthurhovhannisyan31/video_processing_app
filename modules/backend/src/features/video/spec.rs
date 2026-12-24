@@ -1,7 +1,11 @@
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa::openapi::{ObjectBuilder, Schema, Type};
 
+use crate::core::error::ServerError;
+use crate::features::files::model::FileId;
 use crate::features::video::process::configs::{codec, extension, operation};
+use crate::features::video::process::types::ProcessingOptions;
 
 #[allow(unused)]
 #[derive(ToSchema)]
@@ -10,11 +14,14 @@ pub struct InspectVideoPayload {
   pub video: Vec<u8>,
 }
 
-// Allowed values come from `process::configs`, the same constants the form reader parses,
+// Allowed values come from `process::configs`, the same constants `ProcessingOptions` parses,
 // so the spec and the validation stay in sync.
-#[allow(unused)]
-#[derive(ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ProcessVideoPayload {
+  /// The source file to process, as returned by the inspection
+  #[schema(value_type = String, format = "uuid")]
+  pub file_id: FileId,
   #[schema(schema_with = operation_schema)]
   pub operation: String,
   #[schema(schema_with = codec_schema)]
@@ -25,8 +32,18 @@ pub struct ProcessVideoPayload {
   pub quality: String,
   #[schema(schema_with = format_schema)]
   pub format: String,
-  #[schema(value_type = String, format = Binary)]
-  pub video: Vec<u8>,
+}
+
+impl ProcessVideoPayload {
+  pub fn parse_options(&self) -> Result<ProcessingOptions, ServerError> {
+    ProcessingOptions::parse(
+      &self.operation,
+      &self.codec,
+      &self.preset,
+      &self.quality,
+      &self.format,
+    )
+  }
 }
 
 // Binary response body for openapi schema typings
@@ -53,7 +70,7 @@ fn codec_schema() -> Schema {
 
 fn preset_schema() -> Schema {
   string_enum_schema(
-    "Encoder preset. Must be sent after the `codec` field. Required for every codec, but only \
+    "Encoder preset. Required for every codec, but only \
      libx264 validates and uses it; libvpx-vp9 ignores the value.",
     &[
       codec::x264::preset::FAST,
@@ -65,8 +82,8 @@ fn preset_schema() -> Schema {
 
 fn format_schema() -> Schema {
   string_enum_schema(
-    "Output container. Sets the extension and content type of the returned file. webm supports \
-     libvpx-vp9 only.",
+    "Output container. Sets the extension and content type of the output file. webm supports \
+     libvpx-vp9 only, mov libx264 only.",
     &[
       extension::MP4,
       extension::MKV,
@@ -78,7 +95,7 @@ fn format_schema() -> Schema {
 
 fn quality_schema() -> Schema {
   string_enum_schema(
-    "Constant rate factor (CRF), lower is higher quality. Must be sent after the `codec` field. \
+    "Constant rate factor (CRF), lower is higher quality. Depends on the codec. \
      libx264: 18 (high), 23 (standard), 28 (low); libvpx-vp9: 24 (high), 31 (standard), 38 (low).",
     &[
       codec::x264::quality::HIGH,

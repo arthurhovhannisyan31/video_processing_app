@@ -45,9 +45,9 @@ It's a monorepo with a Rust API server and a Next.js web client:
 3. The browser opens a WebSocket at `/api/video/ws`. Every video request is resolved to an owner: a signed-in user
    (JWT in the `Authorization` header or the `access_token` cookie) or a guest (session cookie). The owner links this
    socket to its jobs.
-4. `POST /api/video/jobs` runs `ffmpeg` as a child process with a timeout. A Tokio task parses its stderr and sends
-   progress through an `mpsc` channel to the owner's WebSocket. When the job finishes, the processed file is streamed
-   back in the response.
+4. `POST /api/video/jobs` takes the id of the stored file and the processing options as JSON, queues the job and
+   returns `202` straight away. The background workers that run `ffmpeg` on queued jobs aren't there yet, so jobs stay
+   queued for now.
 
 ### Design decisions
 

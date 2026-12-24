@@ -53,6 +53,11 @@ SELECT user_id, guest_session_id, id, 'source', file_name, 1000, 'video/mp4',
 FROM jobs
 WHERE file_name IS NOT NULL;
 
+-- A known id for tests that queue the first user's ready job
+UPDATE files
+SET id = 'f0000000-0000-4000-8000-000000000002'
+WHERE job_id = 'a0000000-0000-4000-8000-000000000002';
+
 -- Metadata that can't be read must not break the job
 INSERT INTO files (user_id, guest_session_id, job_id, kind, name, size_bytes, mime_type, meta, path, stored_at)
 SELECT user_id, guest_session_id, id, 'output', 'output.webm', 500, 'video/webm', '{}',

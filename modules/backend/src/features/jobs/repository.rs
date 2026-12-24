@@ -5,6 +5,8 @@ use tracing::error;
 use uuid::Uuid;
 
 use crate::core::error::DomainError;
+use crate::features::files::model::{FileId, FileKind};
+use crate::features::jobs::locks::lock_owner;
 use crate::features::jobs::model::{
   Job, JobId, JobLog, JobProgress, JobStatus, JobType, NewJobLog, Owner, StatusTransition,
 };
@@ -22,6 +24,17 @@ pub trait JobRepository: Send + Sync {
   /// log row. Returns `false`, writing nothing, when the job is gone or in another status.
   /// Not scoped by owner: callers check ownership first, workers have none.
   async fn transition(&self, id: JobId, transition: StatusTransition) -> Result<bool, DomainError>;
+  /// Moves the job of a source file from `ready` or `error` to `queued` with new `options`, and
+  /// resets what is left of an earlier attempt. Fails, changing nothing, with `FileNotFound` when
+  /// the owner has no such source file, `FileExpired` when the job has expired,
+  /// `GuestJobLimitReached` when a guest already has an active job, and with the other `Job*`
+  /// errors when the job can't be queued in its current state.
+  async fn enqueue(
+    &self,
+    owner: &Owner,
+    source_id: FileId,
+    options: serde_json::Value,
+  ) -> Result<Job, DomainError>;
   /// Saves the name shown to the user. Returns `false` when the job is gone.
   async fn set_file_name(&self, id: JobId, file_name: &str) -> Result<bool, DomainError>;
   /// Writes the logs in order, all or none. Fails with `JobNotFound` when the job is gone.
@@ -52,6 +65,13 @@ struct JobRow {
   finished_at: Option<DateTime<Utc>>,
   created_at: DateTime<Utc>,
   updated_at: DateTime<Utc>,
+}
+
+/// What decides whether a job can be queued
+struct QueueCandidate {
+  id: JobId,
+  status: JobStatus,
+  is_source_stored: bool,
 }
 
 impl TryFrom<JobRow> for Job {
@@ -215,6 +235,83 @@ impl JobRepository for PostgresJobRepository {
     Ok(true)
   }
 
+  async fn enqueue(
+    &self,
+    owner: &Owner,
+    source_id: FileId,
+    options: serde_json::Value,
+  ) -> Result<Job, DomainError> {
+    let (user_id, guest_session_id) = owner.columns();
+    let is_guest = matches!(owner, Owner::Guest(_));
+    let mut tx = self.pool.begin().await?;
+
+    // Parallel requests of a guest could otherwise both find no active job
+    if is_guest {
+      lock_owner(&mut tx, owner).await?;
+    }
+
+    // The row lock makes a parallel request for the same job wait and then see it as queued
+    let job = sqlx::query_as!(
+      QueueCandidate,
+      r#"
+        SELECT jobs.id as "id: JobId", jobs.status as "status: JobStatus",
+          (files.stored_at IS NOT NULL AND files.deleted_at IS NULL) as "is_source_stored!"
+        FROM files
+        JOIN jobs ON jobs.id = files.job_id
+        WHERE files.id = $1 AND files.kind = $2
+          AND (jobs.user_id = $3 OR jobs.guest_session_id = $4)
+        FOR UPDATE OF jobs
+      "#,
+      source_id as _,
+      FileKind::Source.as_str(),
+      user_id,
+      guest_session_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .inspect_err(|err| error!(file_id = %source_id, error = %err, "Failed to find job to queue"))?
+    .ok_or(DomainError::FileNotFound)?;
+
+    match job.status {
+      JobStatus::Ready | JobStatus::Error => {}
+      JobStatus::Inspecting => return Err(DomainError::JobNotReady),
+      JobStatus::Queued | JobStatus::Processing => return Err(DomainError::JobAlreadyQueued),
+      JobStatus::Done => return Err(DomainError::JobAlreadyDone),
+      JobStatus::Expired => return Err(DomainError::FileExpired),
+    }
+    if !job.is_source_stored {
+      return Err(DomainError::JobSourceMissing);
+    }
+    if is_guest && has_active_job(&mut tx, owner).await? {
+      return Err(DomainError::GuestJobLimitReached);
+    }
+
+    let row = sqlx::query_as!(
+      JobRow,
+      r#"
+        UPDATE jobs
+        SET status = $1, options = $2, error = NULL, attempts = 0, queued_at = NOW(),
+          started_at = NULL, finished_at = NULL, updated_at = NOW()
+        WHERE id = $3 AND status IN ($4, $5)
+        RETURNING id as "id: JobId", user_id, guest_session_id, status as "status: JobStatus",
+          file_name, options, error, attempts, queued_at, started_at, finished_at, created_at,
+          updated_at
+      "#,
+      JobStatus::Queued.as_str(),
+      options,
+      job.id as _,
+      JobStatus::Ready.as_str(),
+      JobStatus::Error.as_str(),
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .inspect_err(|err| error!(job_id = %job.id, error = %err, "Failed to queue job"))?
+    .ok_or(DomainError::JobAlreadyQueued)?;
+    tx.commit().await?;
+
+    row.try_into()
+  }
+
   async fn set_file_name(&self, id: JobId, file_name: &str) -> Result<bool, DomainError> {
     let updated = sqlx::query_scalar!(
       r#"UPDATE jobs SET file_name = $1 WHERE id = $2 RETURNING id as "id: JobId""#,
@@ -314,6 +411,32 @@ impl JobRepository for PostgresJobRepository {
 
     Ok(deleted.is_some())
   }
+}
+
+/// Whether the owner has a job that is queued or being processed
+async fn has_active_job(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  owner: &Owner,
+) -> Result<bool, DomainError> {
+  let (user_id, guest_session_id) = owner.columns();
+
+  let is_active = sqlx::query_scalar!(
+    r#"
+      SELECT EXISTS (
+        SELECT 1 FROM jobs
+        WHERE (user_id = $1 OR guest_session_id = $2) AND status IN ($3, $4)
+      ) as "is_active!"
+    "#,
+    user_id,
+    guest_session_id,
+    JobStatus::Queued.as_str(),
+    JobStatus::Processing.as_str(),
+  )
+  .fetch_one(&mut **tx)
+  .await
+  .inspect_err(|err| error!(%owner, error = %err, "Failed to look for active jobs"))?;
+
+  Ok(is_active)
 }
 
 async fn insert_log(

@@ -70,10 +70,11 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
   processes with timeouts. `/video/inspect` creates a job (`inspecting` → `ready`, or `error` with a reason
   that is safe to show), stores the upload through `FileService` and also caches its metadata in an in-memory
   `mini_moka` cache keyed by hash (file name + owner); the client's file name is only ever shown, never used in
-  paths or keys. `/video/jobs` reuses that cache for the duration used in progress reporting (runs
-  `ffprobe` itself on a miss), streams the processed file back, and pushes progress to the owner's WebSocket
-  (`/video/ws`) via an
-  `mpsc` channel stored in `connections_map`. The `Owner` is what links inspect, job and WebSocket.
+  paths or keys. `POST /video/jobs` (JSON: `file_id` + options) only queues the job:
+  `ProcessingOptions::parse` (`process/types.rs`) validates the options, `JobRepository::enqueue` does all checks and the
+  status change in one transaction (guests: one active job, under the owner lock), and `JobService::queue_signal` wakes
+  workers. There are no workers yet: `process/ffmpeg_runner.rs` and the argument builders have no caller. Progress goes
+  to the owner's WebSocket (`/video/ws`) via an `mpsc` channel stored in `connections_map`.
 - Video routes (incl. WebSocket) go through `features/auth/owner.rs::resolve_owner`, which puts an `Owner` in request
   extensions (handlers take `owner: Owner`): user from a JWT (Bearer header, else `access_token` cookie; invalid → 401,
   never guest) or guest from the session cookie. Cookie-authenticated POST/PUT/PATCH/DELETE and WebSocket requests need

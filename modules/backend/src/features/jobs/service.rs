@@ -2,8 +2,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::Notify;
+use tracing::info;
+
 use crate::core::error::DomainError;
-use crate::features::files::model::StoredFile;
+use crate::features::files::model::{FileId, StoredFile};
 use crate::features::files::repository::FileRepository;
 use crate::features::jobs::dto::{
   JobDetailsResponse, JobListItem, JobListQuery, JobListResponse, JobLogResponse,
@@ -11,11 +14,12 @@ use crate::features::jobs::dto::{
 use crate::features::jobs::model::{JobId, JobLog, Owner};
 use crate::features::jobs::repository::JobRepository;
 
-/// Read access to jobs. A job of another owner looks the same as one that doesn't exist
+/// Lists, shows and queues jobs. A job of another owner looks the same as one that doesn't exist
 pub struct JobService {
   jobs: Arc<dyn JobRepository>,
   files: Arc<dyn FileRepository>,
   guest_retention: Duration,
+  queue_signal: Arc<Notify>,
 }
 
 impl JobService {
@@ -28,7 +32,30 @@ impl JobService {
       jobs,
       files,
       guest_retention,
+      queue_signal: Arc::new(Notify::new()),
     }
+  }
+
+  /// Notified after each queued job. Signals sent while nobody waits are merged into one, so a woken
+  /// worker has to take jobs until the queue is empty
+  pub fn queue_signal(&self) -> Arc<Notify> {
+    self.queue_signal.clone()
+  }
+
+  /// Queues the job of a source file for processing and wakes a worker
+  pub async fn enqueue(
+    &self,
+    owner: &Owner,
+    source_id: FileId,
+    options: serde_json::Value,
+  ) -> Result<JobDetailsResponse, DomainError> {
+    let job = self.jobs.enqueue(owner, source_id, options).await?;
+    self.queue_signal.notify_one();
+    info!(job_id = %job.id, %owner, "Job queued");
+
+    let files = self.files.find_for_jobs(owner, &[job.id]).await?;
+
+    Ok(JobDetailsResponse::new(job, &files, self.guest_retention))
   }
 
   /// One page of the owner's jobs, newest first. Takes four queries, whatever the page size
