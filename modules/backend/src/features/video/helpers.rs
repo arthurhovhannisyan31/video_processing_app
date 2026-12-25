@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use axum::extract::multipart::Field;
 use serde::{Deserialize, Deserializer};
+use tempfile::TempDir;
 use tokio::fs::File;
 use tokio::io;
 use tokio::io::{AsyncWriteExt, BufWriter};
@@ -38,6 +39,15 @@ where
   let s = String::deserialize(deserializer)?;
   let value = s.parse::<T>().map_err(serde::de::Error::custom)?;
   Ok(Some(value))
+}
+
+pub fn create_temp_dir() -> Result<TempDir, ServerError> {
+  TempDir::new().map_err(|err| {
+    ServerError::IO(io::Error::new(
+      ErrorKind::PermissionDenied,
+      format!("Failed to create temp directory: {err}"),
+    ))
+  })
 }
 
 pub fn build_output_meta(

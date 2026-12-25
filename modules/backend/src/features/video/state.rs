@@ -4,9 +4,11 @@ use axum::extract::FromRef;
 
 use crate::core::app_state::AppState;
 use crate::features::video::service::VideoService;
+use crate::features::video::worker::job_worker::JobWorker;
 
 pub struct VideoState {
   pub video_service: VideoService,
+  pub job_worker: Arc<JobWorker>,
 }
 
 impl FromRef<AppState> for Arc<VideoState> {

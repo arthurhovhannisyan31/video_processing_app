@@ -73,8 +73,13 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
   paths or keys. `POST /video/jobs` (JSON: `file_id` + options) only queues the job:
   `ProcessingOptions::parse` (`process/types.rs`) validates the options, `JobRepository::enqueue` does all checks and the
   status change in one transaction (guests: one active job, under the owner lock), and `JobService::queue_signal` wakes
-  workers. There are no workers yet: `process/ffmpeg_runner.rs` and the argument builders have no caller. Progress goes
-  to the owner's WebSocket (`/video/ws`) via an `mpsc` channel stored in `connections_map`.
+  workers.
+- Workers (`features/video/worker/`): `pool.rs` starts them from `main.rs`, `JobWorker::run_next` claims and processes one
+  job. No transaction is open while processing. Every status change is conditional; if it changes no row the job was
+  deleted and the output is discarded. ffmpeg knows nothing about WebSockets: progress goes through `ProgressReporter`
+  (`features/video/progress.rs`). Shutdown is one `CancellationToken`; the time limits in `http.rs` and `main.rs` must stay
+  below Docker's 10 seconds together. Tests build a `JobWorker` with `tests/common/workers.rs` and call `run_next`; the
+  router in tests starts no workers.
 - Video routes (incl. WebSocket) go through `features/auth/owner.rs::resolve_owner`, which puts an `Owner` in request
   extensions (handlers take `owner: Owner`): user from a JWT (Bearer header, else `access_token` cookie; invalid → 401,
   never guest) or guest from the session cookie. Cookie-authenticated POST/PUT/PATCH/DELETE and WebSocket requests need

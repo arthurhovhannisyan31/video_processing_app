@@ -1,3 +1,10 @@
+use std::future::pending;
+use std::time::Duration;
+
+use tokio::signal;
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+use tracing::{error, info, warn};
 use video_processing_server::core::app_config::AppConfig;
 use video_processing_server::core::app_state::AppState;
 use video_processing_server::core::database::{create_db_pool, run_migrations};
@@ -5,7 +12,12 @@ use video_processing_server::core::error::ServerError;
 use video_processing_server::core::governor::rate_limiters_cleanup;
 use video_processing_server::core::logging::init_logging;
 use video_processing_server::core::session::build_session_store;
+use video_processing_server::features::video::worker::pool::start_workers;
 use video_processing_server::http::init_http_server;
+
+/// How long the workers may take after the HTTP server has stopped. They are told to stop at the
+/// same time as the server; see `REQUESTS_DRAIN_TIMEOUT` for the limit of both
+const WORKERS_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn main() -> Result<(), ServerError> {
   init_logging()?;
@@ -39,9 +51,56 @@ async fn app(app_config: AppConfig) -> Result<(), ServerError> {
   let app_state = AppState::new(app_config, pool.clone())?;
   rate_limiters_cleanup(app_state.system_state.rate_limiters.clone());
 
-  init_http_server(app_state, session_store)
+  let shutdown = CancellationToken::new();
+  tokio::spawn(cancel_on_signal(shutdown.clone()));
+  let workers = start_workers(
+    app_state.video_state.job_worker.clone(),
+    app_state.app_config.video.max_concurrent_jobs,
+    shutdown.clone(),
+  );
+
+  let result = init_http_server(app_state, session_store, shutdown.clone())
     .await
     .inspect_err(|err| {
       sentry::capture_error(&err);
-    })
+    });
+
+  // Already cancelled by a signal, but not if the server failed
+  shutdown.cancel();
+  if timeout(WORKERS_STOP_TIMEOUT, workers).await.is_err() {
+    warn!("Workers didn't stop in time, their jobs are requeued at the next start");
+  }
+
+  result
+}
+
+/// Docker stops containers with SIGTERM, a terminal with SIGINT
+async fn cancel_on_signal(shutdown: CancellationToken) {
+  let interrupt = async {
+    if let Err(err) = signal::ctrl_c().await {
+      error!(error = %err, "Failed to listen for SIGINT");
+      pending::<()>().await;
+    }
+  };
+  #[cfg(unix)]
+  let terminate = async {
+    match signal::unix::signal(signal::unix::SignalKind::terminate()) {
+      Ok(mut stream) => {
+        stream.recv().await;
+      }
+      Err(err) => {
+        error!(error = %err, "Failed to listen for SIGTERM");
+        pending::<()>().await;
+      }
+    }
+  };
+  #[cfg(not(unix))]
+  let terminate = pending::<()>();
+
+  tokio::select! {
+    _ = interrupt => {}
+    _ = terminate => {}
+  }
+  info!("Shutting down");
+  shutdown.cancel();
 }

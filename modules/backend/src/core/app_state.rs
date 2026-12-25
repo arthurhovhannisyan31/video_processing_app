@@ -20,6 +20,7 @@ use crate::features::jobs::state::JobState;
 use crate::features::system::state::SystemState;
 use crate::features::video::service::VideoService;
 use crate::features::video::state::VideoState;
+use crate::features::video::worker::job_worker::JobWorker;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -54,18 +55,27 @@ impl AppState {
         token_ttl: app_config.password_reset_ttl,
       },
     );
+    let job_service = JobService::new(jobs_repo.clone(), files_repo, app_config.guest_retention);
+    let video_service = VideoService::new(jobs_repo.clone(), file_service.clone());
+    let job_worker = Arc::new(JobWorker::new(
+      jobs_repo,
+      file_service.clone(),
+      video_service.connections.clone(),
+      job_service.queue_signal(),
+      app_config.video.clone(),
+    ));
+
     Ok(Self {
       auth_state: Arc::new(AuthState {
         auth_service,
         jwt_service,
       }),
-      video_state: Arc::from(VideoState {
-        video_service: VideoService::new(jobs_repo.clone(), file_service.clone()),
+      video_state: Arc::new(VideoState {
+        video_service,
+        job_worker,
       }),
       file_state: Arc::new(FileState { file_service }),
-      job_state: Arc::new(JobState {
-        job_service: JobService::new(jobs_repo, files_repo, app_config.guest_retention),
-      }),
+      job_state: Arc::new(JobState { job_service }),
       app_config: Arc::new(app_config),
       system_state: Arc::new(SystemState {
         db_pool: pool,

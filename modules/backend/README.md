@@ -34,9 +34,11 @@ src/
 │   ├── system/               # health, readiness, openapi endpoints
 │   └── video/                # video feature
 │       ├── inspect/          # ffprobe integration: read upload, run ffprobe, map output
-│       ├── process/          # ffmpeg integration: build args, run ffmpeg, report progress, stream response
+│       ├── process/          # ffmpeg integration: options, build args, run ffmpeg
+│       ├── worker/           # background workers: claim, process, recover and requeue jobs
+│       ├── progress.rs       # how workers report progress (WebSocket today)
 │       ├── cache.rs          # in-memory inspection cache (1h TTL, 10min idle)
-│       ├── service.rs        # inspect/process orchestration + WebSocket connections map
+│       ├── service.rs        # inspection + WebSocket handling
 │       └── routes.rs         # /video/inspect, /video/jobs, /video/ws (WebSocket)
 ├── bin/openapi_generator.rs  # standalone bin that writes openapi.json
 ├── router.rs                 # route path constants + router assembly
@@ -114,8 +116,13 @@ Notes:
   `codec`, `preset`, `quality` and `format`. It queues the job and returns it with `202`. Only a `ready` job, or an
   `error` one whose source is still stored, can be queued; an expired job gives `410`, every other status `409`. An
   unknown file, an output file and another owner's file give `404`. A guest can have one queued or running job, a second
-  one gives `409`. Invalid options give `400` and leave the job unchanged. **There are no workers yet, so queued jobs
-  wait.**
+  one gives `409`. Invalid options give `400` and leave the job unchanged.
+- Background workers (`features/video/worker/`) process queued jobs, oldest first, for users and guests alike. The output
+  is inspected, stored under the job's owner and counts towards their quota. The job ends in `done`, or in `error` with a
+  reason that is safe to show (timeout, `ffmpeg` error, missing source, no space left, storage unavailable).
+- On SIGTERM or SIGINT the server accepts no more requests, gives open ones 5 seconds, stops `ffmpeg` and requeues the
+  running jobs; it exits within 8 seconds, below Docker's default of 10. Jobs left in `processing` by a crash are requeued
+  at the next start. A job interrupted in its third attempt ends in `error`. This assumes a single backend instance.
 - Supported input: `.mp4` files. Options:
   - **H.264** (`libx264` + AAC 128k): quality high/standard/low = CRF 18/23/28, preset fast/medium/slow =
     `superfast`/`medium`/`slow`.
@@ -153,7 +160,7 @@ Key variables:
 | `BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC` / `BACKEND_VIDEO_RATE_LIMIT_SIZE` | video rate limiter period/burst, production only (default 60 / 100)     |
 | `BACKEND_VIDEO_INSPECT_TIMEOUT` / `BACKEND_VIDEO_PROCESS_TIMEOUT`       | `ffprobe`/`ffmpeg` timeouts in seconds (default 20 / 300)               |
 | `BACKEND_VIDEO_FFMPEG_THREADS`                                          | encoder threads per ffmpeg job (default: available CPUs / cgroup quota) |
-| `BACKEND_VIDEO_MAX_CONCURRENT_JOBS`                                     | ffmpeg jobs running at once; not used until the workers exist           |
+| `BACKEND_VIDEO_MAX_CONCURRENT_JOBS`                                     | workers, each running one ffmpeg job at a time (default 8)               |
 | `BACKEND_VIDEO_MOCK_PASSWORD_HASH`                                      | dummy hash used to defend login against user-enumeration timing attacks |
 | `BACKEND_FRONTEND_URL`                                                  | frontend base URL used in reset links (default `http://localhost:3000`) |
 | `BACKEND_PASSWORD_RESET_TTL_MIN`                                        | reset token lifetime in minutes (default 30)                            |

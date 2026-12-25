@@ -51,6 +51,19 @@ impl ProcessingOptions {
     })
   }
 
+  /// Reads the `jobs.options` column, as written by `to_json`
+  pub fn from_json(value: &serde_json::Value) -> Result<Self, ServerError> {
+    let field = |name: &str| value[name].as_str().unwrap_or_default();
+
+    Self::parse(
+      field("operation"),
+      field("codec"),
+      field("preset"),
+      field("quality"),
+      field("format"),
+    )
+  }
+
   /// Value of the `jobs.options` column, with the same names and values as the request. `preset` is
   /// null for codecs that ignore it
   pub fn to_json(&self) -> serde_json::Value {
@@ -277,5 +290,23 @@ impl FromStr for VideoFormat {
       muxer: muxer.to_string(),
       mime_type: mime_type.to_string(),
     })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn stored_options_are_read_back() {
+    for (codec, preset, quality, format) in [
+      ("libx264", "medium", "23", "mov"),
+      ("libvpx-vp9", "anything", "31", "webm"),
+    ] {
+      let options = ProcessingOptions::parse("compress", codec, preset, quality, format).unwrap();
+      let restored = ProcessingOptions::from_json(&options.to_json()).unwrap();
+      assert_eq!(restored, options);
+    }
+    assert!(ProcessingOptions::from_json(&serde_json::json!({ "codec": "libx264" })).is_err());
   }
 }
