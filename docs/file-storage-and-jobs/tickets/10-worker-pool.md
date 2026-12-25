@@ -22,14 +22,14 @@ Queued jobs are processed in the background and survive restarts.
 
 ## Acceptance criteria
 
-- [ ] A queued job reaches `done` with a playable output and metadata
-- [ ] Disconnecting the client doesn't affect the job
-- [ ] No job is processed by two workers
-- [ ] No more ffmpeg processes run than configured
-- [ ] Timeouts, ffmpeg errors, a missing source and a full quota end in `error` with distinct messages
-- [ ] A failing job, database error or panic doesn't stop the worker pool
-- [ ] Jobs interrupted by a restart are processed again, up to 3 attempts
-- [ ] Temp files are removed in every case
+- [x] A queued job reaches `done` with a playable output and metadata
+- [x] Disconnecting the client doesn't affect the job
+- [x] No job is processed by two workers
+- [x] No more ffmpeg processes run than configured
+- [x] Timeouts, ffmpeg errors, a missing source and a full quota end in `error` with distinct messages
+- [x] A failing job, database error or panic doesn't stop the worker pool
+- [x] Jobs interrupted by a restart are processed again, up to 3 attempts
+- [x] Temp files are removed in every case
 
 ## Tests
 

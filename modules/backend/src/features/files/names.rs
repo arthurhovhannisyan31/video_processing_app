@@ -7,7 +7,6 @@ use crate::features::video::process::configs::OUTPUT_PATH_SUFFIX;
 
 /// Name of a job's output: the source name without its extension, plus `_output` and the new
 /// extension. A long source name is cut so that the result fits `files.name`
-#[allow(dead_code)] // Used by the workers from ticket 10 onwards
 pub fn output_file_name(source_name: &str, extension: &str) -> String {
   let stem = match source_name.rsplit_once('.') {
     Some((stem, _)) if !stem.is_empty() => stem,

@@ -1,4 +1,5 @@
-use crate::core::error::ServerError;
+use crate::core::error::{DomainError, STORAGE_FULL_MESSAGE, ServerError};
+use crate::core::storage::StorageError;
 use crate::features::video::process::configs::codec;
 use crate::features::video::process::preset::{ARGS_BUILDER_MAP, init_args_builder};
 use crate::features::video::process::types::ProcessingOptions;
@@ -27,4 +28,27 @@ pub fn get_args(
   args.extend([output.to_string()]);
 
   Ok(args)
+}
+
+/// Why processing failed, safe to show to the user: no local paths, object keys or `ffmpeg` output
+pub fn get_failure_message(err: &ServerError) -> String {
+  match err {
+    ServerError::ProcessingTimeout => {
+      "Processing took too long and was stopped. Try a faster preset or a shorter video".to_string()
+    }
+    ServerError::Processing(_) => {
+      "The video couldn't be processed. Try other options, or check that the file isn't damaged"
+        .to_string()
+    }
+    ServerError::Domain(
+      err @ (DomainError::JobSourceMissing
+      | DomainError::OwnerQuotaExceeded
+      | DomainError::GuestQuotaExceeded),
+    ) => err.to_string(),
+    ServerError::Storage(StorageError::Full(_)) => STORAGE_FULL_MESSAGE.to_string(),
+    ServerError::Storage(_) => {
+      "The file storage isn't available. Please try again later".to_string()
+    }
+    _ => "Something went wrong on our side. Please try again later".to_string(),
+  }
 }

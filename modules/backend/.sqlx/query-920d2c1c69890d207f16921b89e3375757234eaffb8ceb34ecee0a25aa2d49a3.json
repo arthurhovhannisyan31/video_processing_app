@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE jobs\n        SET status = $1, error = $2, updated_at = NOW(),\n          started_at = CASE WHEN $1 = 'queued' THEN NULL ELSE started_at END,\n          finished_at = CASE\n            WHEN status = 'processing' AND $1 IN ('done', 'error') THEN NOW()\n            ELSE finished_at\n          END\n        WHERE id = $3 AND status = $4\n        RETURNING id as \"id: JobId\"\n      ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: JobId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "920d2c1c69890d207f16921b89e3375757234eaffb8ceb34ecee0a25aa2d49a3"
+}

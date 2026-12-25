@@ -77,7 +77,8 @@ queued; their text is shown to the user.
 
 A failed upload stores the reason in the job and its log (`get_failure_message` in `features/video/inspect/utils.rs`):
 input errors keep their message, quota and storage-full errors their user message, and everything else, including
-`ffprobe` failures, a generic one. `ffprobe` output, local paths and object keys stay in the server log.
+`ffprobe` failures, a generic one. `ffprobe` output, local paths and object keys stay in the server log. Workers do the
+same for failed processing (`get_failure_message` in `features/video/process/helpers.rs`).
 
 | Variant              | Maps to                              |
 |----------------------|--------------------------------------|
@@ -110,7 +111,8 @@ It wraps third-party errors via `#[from]` (`io`, `sqlx`, `lettre`, `jsonwebtoken
 `JoinError`, axum WebSocket errors, tracing filter, `anyhow`)
 and nests `DomainError`, `InputError`, `StartupError` and `StorageError`. Own variants:
 
-- `Processing(String)` — `ffmpeg` / `ffprobe` failed to spawn, timed out or exited with an error.
+- `Processing(String)` — `ffmpeg` / `ffprobe` failed to spawn or exited with an error, or `ffprobe` timed out.
+- `ProcessingTimeout` — `ffmpeg` took longer than `BACKEND_VIDEO_PROCESS_TIMEOUT`.
 - `StaleCache(String)` — cached inspection data is outdated (currently unused).
 
 Conversion to `ApplicationError`:

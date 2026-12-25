@@ -1,7 +1,9 @@
+use std::time::Duration;
+
 pub const VIDEO_MAX_BODY_SIZE: usize = 5 * 1024 * 1024;
 pub const VIDEO_INSPECT_TIMEOUT: u32 = 20;
 pub const VIDEO_PROCESS_TIMEOUT: u32 = 300;
-// Max ffmpeg jobs running at once, extra jobs wait for a free slot
+// Workers, each running one ffmpeg job at a time
 pub const VIDEO_MAX_CONCURRENT_JOBS: usize = 8;
 // # When quota exceeded replenish 1 more element each 60 seconds
 pub const VIDEO_RATE_LIMIT_PERIOD: u64 = 60;
@@ -18,3 +20,7 @@ pub const SOURCE_EXTENSION: &str = "mp4";
 // Column limits of `jobs` and `job_logs`, in characters
 pub const FILE_NAME_MAX_LEN: usize = 255;
 pub const ERROR_MESSAGE_MAX_LEN: usize = 1024;
+// A job is failed when a restart interrupts its last attempt
+pub const JOB_MAX_ATTEMPTS: i32 = 3;
+// Idle workers are woken for new jobs; polling is the fallback, also after a database error
+pub const WORKER_POLL_INTERVAL: Duration = Duration::from_secs(5);

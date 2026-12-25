@@ -21,7 +21,8 @@ pub trait JobRepository: Send + Sync {
   /// Number of all jobs of the owner
   async fn count(&self, owner: &Owner) -> Result<i64, DomainError>;
   /// Applies the transition only if the job is still in `transition.from`, together with its
-  /// log row. Returns `false`, writing nothing, when the job is gone or in another status.
+  /// log row. Sets `finished_at` when processing ends, and clears `started_at` of a job that goes
+  /// back to the queue. Returns `false`, writing nothing, when the job is gone or in another status.
   /// Not scoped by owner: callers check ownership first, workers have none.
   async fn transition(&self, id: JobId, transition: StatusTransition) -> Result<bool, DomainError>;
   /// Moves the job of a source file from `ready` or `error` to `queued` with new `options`, and
@@ -35,6 +36,11 @@ pub trait JobRepository: Send + Sync {
     source_id: FileId,
     options: serde_json::Value,
   ) -> Result<Job, DomainError>;
+  /// Moves the oldest queued job to `processing` for a new attempt and logs its start. Jobs that
+  /// another worker is claiming are skipped. Not scoped by owner, like `transition`
+  async fn claim(&self) -> Result<Option<Job>, DomainError>;
+  /// Jobs of all owners in `processing`
+  async fn list_processing(&self) -> Result<Vec<Job>, DomainError>;
   /// Saves the name shown to the user. Returns `false` when the job is gone.
   async fn set_file_name(&self, id: JobId, file_name: &str) -> Result<bool, DomainError>;
   /// Writes the logs in order, all or none. Fails with `JobNotFound` when the job is gone.
@@ -211,7 +217,12 @@ impl JobRepository for PostgresJobRepository {
     let updated = sqlx::query_scalar!(
       r#"
         UPDATE jobs
-        SET status = $1, error = $2, updated_at = NOW()
+        SET status = $1, error = $2, updated_at = NOW(),
+          started_at = CASE WHEN $1 = 'queued' THEN NULL ELSE started_at END,
+          finished_at = CASE
+            WHEN status = 'processing' AND $1 IN ('done', 'error') THEN NOW()
+            ELSE finished_at
+          END
         WHERE id = $3 AND status = $4
         RETURNING id as "id: JobId"
       "#,
@@ -310,6 +321,62 @@ impl JobRepository for PostgresJobRepository {
     tx.commit().await?;
 
     row.try_into()
+  }
+
+  async fn claim(&self) -> Result<Option<Job>, DomainError> {
+    let mut tx = self.pool.begin().await?;
+
+    let row = sqlx::query_as!(
+      JobRow,
+      r#"
+        UPDATE jobs
+        SET status = $1, started_at = NOW(), attempts = attempts + 1, updated_at = NOW()
+        WHERE id = (
+          SELECT id FROM jobs
+          WHERE status = 'queued'
+          ORDER BY queued_at, id
+          LIMIT 1
+          FOR UPDATE SKIP LOCKED
+        )
+        RETURNING id as "id: JobId", user_id, guest_session_id, status as "status: JobStatus",
+          file_name, options, error, attempts, queued_at, started_at, finished_at, created_at,
+          updated_at
+      "#,
+      JobStatus::Processing.as_str(),
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .inspect_err(|err| error!(error = %err, "Failed to claim job"))?;
+    let Some(row) = row else {
+      return Ok(None);
+    };
+
+    let start = NewJobLog::new(JobType::Processing, JobProgress::Start);
+    insert_log(&mut tx, row.id, &start).await?;
+    let job = row.try_into()?;
+    tx.commit().await?;
+
+    Ok(Some(job))
+  }
+
+  async fn list_processing(&self) -> Result<Vec<Job>, DomainError> {
+    let rows = sqlx::query_as!(
+      JobRow,
+      r#"
+        SELECT id as "id: JobId", user_id, guest_session_id, status as "status: JobStatus",
+          file_name, options, error, attempts, queued_at, started_at, finished_at, created_at,
+          updated_at
+        FROM jobs
+        WHERE status = $1
+        ORDER BY queued_at, id
+      "#,
+      JobStatus::Processing.as_str(),
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(error = %err, "Failed to list jobs in processing"))?;
+
+    rows.into_iter().map(Job::try_from).collect()
   }
 
   async fn set_file_name(&self, id: JobId, file_name: &str) -> Result<bool, DomainError> {

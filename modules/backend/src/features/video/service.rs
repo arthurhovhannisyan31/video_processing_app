@@ -1,6 +1,4 @@
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,9 +7,6 @@ use axum::extract::Multipart;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
-use parking_lot::RwLock;
-use tempfile::TempDir;
-use tokio::io;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
@@ -25,16 +20,16 @@ use crate::features::jobs::model::{
 use crate::features::jobs::repository::JobRepository;
 use crate::features::video::cache::{MediaDataCache, build_media_data_cache};
 use crate::features::video::constants::SOURCE_EXTENSION;
+use crate::features::video::helpers::create_temp_dir;
 use crate::features::video::inspect;
 use crate::features::video::inspect::dto::VideoInspectionResponse;
 use crate::features::video::inspect::utils::{get_display_file_name, get_failure_message};
 use crate::features::video::model::{MediaMetadata, VideoStateProgress};
 use crate::features::video::process::configs::mime_type;
-
-pub type VideoWsConnectionsMap = RwLock<HashMap<Owner, mpsc::Sender<VideoStateProgress>>>;
+use crate::features::video::progress::WsConnections;
 
 pub struct VideoService {
-  pub connections_map: VideoWsConnectionsMap,
+  pub connections: Arc<WsConnections>,
   pub media_data_cache: MediaDataCache,
   jobs: Arc<dyn JobRepository>,
   files: Arc<FileService>,
@@ -50,7 +45,7 @@ struct InspectedUpload {
 impl VideoService {
   pub fn new(jobs: Arc<dyn JobRepository>, files: Arc<FileService>) -> Self {
     Self {
-      connections_map: RwLock::new(HashMap::new()),
+      connections: Arc::new(WsConnections::default()),
       media_data_cache: build_media_data_cache(),
       jobs,
       files,
@@ -225,7 +220,7 @@ impl VideoService {
 
     let mut has_conflict = false;
     {
-      let mut connections_map = self.connections_map.write();
+      let mut connections_map = self.connections.map.write();
       match connections_map.entry(owner.clone()) {
         Entry::Vacant(v) => {
           v.insert(tx);
@@ -296,18 +291,9 @@ impl VideoService {
       }
     }
 
-    let mut connections_map = self.connections_map.write();
+    let mut connections_map = self.connections.map.write();
     connections_map.remove(&owner);
   }
-}
-
-fn create_temp_dir() -> Result<TempDir, ServerError> {
-  TempDir::new().map_err(|err| {
-    ServerError::IO(io::Error::new(
-      ErrorKind::PermissionDenied,
-      format!("Failed to create temp directory: {err}"),
-    ))
-  })
 }
 
 async fn send_close_message(

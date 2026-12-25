@@ -46,8 +46,9 @@ It's a monorepo with a Rust API server and a Next.js web client:
    (JWT in the `Authorization` header or the `access_token` cookie) or a guest (session cookie). The owner links this
    socket to its jobs.
 4. `POST /api/video/jobs` takes the id of the stored file and the processing options as JSON, queues the job and
-   returns `202` straight away. The background workers that run `ffmpeg` on queued jobs aren't there yet, so jobs stay
-   queued for now.
+   returns `202` straight away. Background workers take queued jobs in order, run `ffmpeg` as a child process with a
+   timeout and store the result, whether or not the user stays connected. Progress goes to the owner's WebSocket. A
+   restart puts running jobs back in the queue.
 
 ### Design decisions
 

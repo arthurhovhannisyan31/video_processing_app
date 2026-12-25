@@ -153,6 +153,8 @@ pub enum ServerError {
   PasswordHash(#[from] argon2::password_hash::Error),
   #[error("Processing error: {0}")]
   Processing(String),
+  #[error("Processing timed out")]
+  ProcessingTimeout,
   #[error("Sqlx error: {0}")]
   SqlxError(#[from] sqlx::Error),
   #[error("Serde_json error: {0}")]
@@ -279,6 +281,7 @@ impl From<ServerError> for ApplicationError {
       ServerError::TokioTaskJoinError(err) => ApplicationError::Internal(err.to_string()),
       ServerError::InputError(err) => ApplicationError::BadRequest(err.to_string()),
       ServerError::Processing(err) => ApplicationError::Internal(err.to_string()),
+      ServerError::ProcessingTimeout => ApplicationError::Internal(value.to_string()),
       ServerError::SerdeJson(err) => ApplicationError::Internal(err.to_string()),
       ServerError::Jwt(err) => ApplicationError::Internal(err.to_string()),
       ServerError::PasswordHash(err) => ApplicationError::Internal(err.to_string()),

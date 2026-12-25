@@ -81,6 +81,41 @@ impl FileService {
     }
   }
 
+  /// Copies the source of a job to `target`. Fails with `JobSourceMissing` when it isn't stored
+  pub async fn copy_source(
+    &self,
+    owner: &Owner,
+    job_id: JobId,
+    target: &Path,
+  ) -> Result<StoredFile, ServerError> {
+    let file = self
+      .files
+      .find_for_jobs(owner, &[job_id])
+      .await?
+      .into_iter()
+      .find(|file| file.kind == FileKind::Source && file.is_available())
+      .ok_or(DomainError::JobSourceMissing)?;
+
+    match self.storage.copy_to_file(&file.path, target).await {
+      Ok(_) => Ok(file),
+      Err(StorageError::NotFound(_)) => {
+        error!(file_id = %file.id, "Object of a stored file is missing");
+        Err(DomainError::JobSourceMissing.into())
+      }
+      Err(err) => Err(err.into()),
+    }
+  }
+
+  /// Discards the output, or its reservation, of a job that isn't done
+  pub async fn discard_output(&self, owner: &Owner, job_id: JobId) -> Result<(), DomainError> {
+    let files = self.files.find_for_jobs(owner, &[job_id]).await?;
+    for file in files.iter().filter(|file| file.kind == FileKind::Output) {
+      self.discard(file).await;
+    }
+
+    Ok(())
+  }
+
   /// Opens a file of the owner's job. A missing file, a reservation and a file of another owner all
   /// give `FileNotFound`, an expired one `FileExpired`. The content is streamed from storage
   pub async fn open(

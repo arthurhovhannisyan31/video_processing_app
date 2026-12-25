@@ -11,9 +11,9 @@ use video_processing_server::core::storage::{
 
 type OnPut = Box<dyn Fn() -> BoxFuture<'static, Result<(), StorageError>> + Send + Sync>;
 
-/// In-memory storage that runs `on_put` before it stores a file; an error from it fails the upload
+/// Storage that runs `on_put` before it stores a file; an error from it fails the upload
 pub struct StubStorage {
-  inner: ObjectFileStorage,
+  inner: Arc<dyn FileStorage>,
   on_put: OnPut,
 }
 
@@ -24,8 +24,18 @@ impl StubStorage {
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<(), StorageError>> + Send + 'static,
   {
+    Self::over(Arc::new(ObjectFileStorage::in_memory()), on_put)
+  }
+
+  /// The same on top of `inner`, which can already contain files
+  #[allow(dead_code)]
+  pub fn over<F, Fut>(inner: Arc<dyn FileStorage>, on_put: F) -> Arc<Self>
+  where
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<(), StorageError>> + Send + 'static,
+  {
     Arc::new(Self {
-      inner: ObjectFileStorage::in_memory(),
+      inner,
       on_put: Box::new(move || Box::pin(on_put())),
     })
   }
