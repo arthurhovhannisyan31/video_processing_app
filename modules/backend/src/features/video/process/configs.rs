@@ -17,6 +17,9 @@ pub mod codec {
         "128k".to_string(),
         "-progress".to_string(),
         "pipe:2".to_string(),
+        // Seconds between two progress reports, each of which is sent to the clients
+        "-stats_period".to_string(),
+        "0.5".to_string(),
         // Explicit count so encoders follow the container CPU quota, not the host core count
         "-threads".to_string(),
         threads.to_string(),

@@ -20,10 +20,7 @@ use crate::features::jobs::model::{
   Job, JobId, JobProgress, JobStatus, JobType, NewJobLog, StatusTransition,
 };
 use crate::features::jobs::repository::JobRepository;
-use crate::features::video::constants::{
-  JOB_MAX_ATTEMPTS, SOURCE_FILE_NAME, VIDEO_MAX_PROGRESS_VALUE, VIDEO_MIN_PROGRESS_VALUE,
-  WORKER_POLL_INTERVAL,
-};
+use crate::features::video::constants::{JOB_MAX_ATTEMPTS, SOURCE_FILE_NAME, WORKER_POLL_INTERVAL};
 use crate::features::video::helpers::create_temp_dir;
 use crate::features::video::inspect::ffprobe_mapper::map_media_meta;
 use crate::features::video::inspect::ffprobe_runner::inspect_file;
@@ -55,7 +52,6 @@ enum Outcome {
 }
 
 /// Whether a final status was saved
-#[derive(Debug, PartialEq)]
 enum Saved {
   Yes,
   /// The job was deleted
@@ -105,7 +101,9 @@ impl JobWorker {
       self.files.discard_output(&job.owner, job.id).await?;
       let transition = interrupted(&job);
       info!(job_id = %job.id, attempts = job.attempts, status = %transition.to, "Job recovered");
-      self.jobs.transition(job.id, transition).await?;
+      if self.jobs.transition(job.id, transition.clone()).await? {
+        self.report(&job, &transition);
+      }
     }
 
     Ok(())
@@ -120,6 +118,10 @@ impl JobWorker {
     // Signals are merged while no worker waits, so there may be more jobs than woken workers
     self.queue_signal.notify_one();
     info!(job_id = %job.id, owner = %job.owner, attempt = job.attempts, "Processing started");
+    self.progress.report_status(
+      &job.owner,
+      JobUpdate::status(job.id, JobStatus::Processing, None),
+    );
 
     let cancelled = shutdown.child_token();
     self.running.lock().insert(job.id, cancelled.clone());
@@ -155,8 +157,6 @@ impl JobWorker {
   }
 
   async fn create_output(&self, job: &Job, temp_dir: &Path) -> Result<StoredFile, ServerError> {
-    self.report(job, JobStatus::Processing, VIDEO_MIN_PROGRESS_VALUE, None);
-
     let options = job.options.as_ref().ok_or_else(|| {
       DomainError::Internal("A queued job must have processing options".to_string())
     })?;
@@ -183,7 +183,9 @@ impl JobWorker {
       self.config.ffmpeg_threads,
     )?;
     process_file(args, duration, self.config.process_timeout, |progress| {
-      self.report(job, JobStatus::Processing, progress, None);
+      self
+        .progress
+        .report_progress(&job.owner, JobUpdate::processing(job.id, progress));
     })
     .await?;
 
@@ -209,10 +211,7 @@ impl JobWorker {
       log: Some(NewJobLog::new(JobType::Processing, JobProgress::Finish)),
     };
     match self.save(job, transition, shutdown).await {
-      Saved::Yes => {
-        info!(job_id = %job.id, owner = %job.owner, "Processing finished");
-        self.report(job, JobStatus::Done, VIDEO_MAX_PROGRESS_VALUE, None);
-      }
+      Saved::Yes => info!(job_id = %job.id, owner = %job.owner, "Processing finished"),
       Saved::JobGone => {
         info!(job_id = %job.id, "Job was deleted, its output is discarded");
         self.files.discard(output).await;
@@ -240,15 +239,7 @@ impl JobWorker {
 
     // Before the status, because the job can be queued again as soon as it is in `error`
     self.discard_output(job).await;
-    let saved = self.save(job, failed(&message), shutdown).await;
-    if saved == Saved::Yes {
-      self.report(
-        job,
-        JobStatus::Error,
-        VIDEO_MIN_PROGRESS_VALUE,
-        Some(message),
-      );
-    }
+    self.save(job, failed(&message), shutdown).await;
   }
 
   /// Puts a cancelled job back in the queue
@@ -261,8 +252,8 @@ impl JobWorker {
     self.discard_output(job).await;
   }
 
-  /// Saves a status, trying again while the database is unavailable. Otherwise the job would stay
-  /// in `processing` until the next restart
+  /// Saves a status and reports it, trying again while the database is unavailable. Otherwise the
+  /// job would stay in `processing` until the next restart
   async fn save(
     &self,
     job: &Job,
@@ -271,7 +262,10 @@ impl JobWorker {
   ) -> Saved {
     loop {
       match self.try_save(job, &transition).await {
-        Ok(true) => return Saved::Yes,
+        Ok(true) => {
+          self.report(job, &transition);
+          return Saved::Yes;
+        }
         Ok(false) => return Saved::JobGone,
         Err(err) => error!(job_id = %job.id, error = %err, "Failed to save job status"),
       }
@@ -299,15 +293,9 @@ impl JobWorker {
     }
   }
 
-  fn report(&self, job: &Job, status: JobStatus, progress: f64, error: Option<String>) {
-    let update = JobUpdate {
-      job_id: job.id,
-      file_name: job.file_name.clone().unwrap_or_default(),
-      status,
-      progress,
-      error,
-    };
-    self.progress.report(&job.owner, update);
+  fn report(&self, job: &Job, saved: &StatusTransition) {
+    let update = JobUpdate::status(job.id, saved.to, saved.error.clone());
+    self.progress.report_status(&job.owner, update);
   }
 }
 

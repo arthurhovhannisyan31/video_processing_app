@@ -20,6 +20,7 @@ mod test_video_enqueue_api {
   use video_processing_server::features::files::repository::PostgresFileRepository;
   use video_processing_server::features::jobs::repository::PostgresJobRepository;
   use video_processing_server::features::jobs::service::JobService;
+  use video_processing_server::features::video::connections::WsConnections;
   use video_processing_server::router::routes;
 
   use crate::common::repositories::{FIRST_EMAIL, user};
@@ -391,6 +392,7 @@ mod test_video_enqueue_api {
     let service = JobService::new(
       Arc::new(PostgresJobRepository::new(pool.clone())),
       Arc::new(PostgresFileRepository::new(pool.clone())),
+      Arc::new(WsConnections::default()),
       Duration::from_secs(3600),
     );
     let owner = user(&pool, FIRST_EMAIL).await;

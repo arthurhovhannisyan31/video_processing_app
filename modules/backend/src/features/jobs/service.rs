@@ -13,11 +13,13 @@ use crate::features::jobs::dto::{
 };
 use crate::features::jobs::model::{JobId, JobLog, Owner};
 use crate::features::jobs::repository::JobRepository;
+use crate::features::video::progress::{JobUpdate, ProgressReporter};
 
 /// Lists, shows and queues jobs. A job of another owner looks the same as one that doesn't exist
 pub struct JobService {
   jobs: Arc<dyn JobRepository>,
   files: Arc<dyn FileRepository>,
+  progress: Arc<dyn ProgressReporter>,
   guest_retention: Duration,
   queue_signal: Arc<Notify>,
 }
@@ -26,11 +28,13 @@ impl JobService {
   pub fn new(
     jobs: Arc<dyn JobRepository>,
     files: Arc<dyn FileRepository>,
+    progress: Arc<dyn ProgressReporter>,
     guest_retention: Duration,
   ) -> Self {
     Self {
       jobs,
       files,
+      progress,
       guest_retention,
       queue_signal: Arc::new(Notify::new()),
     }
@@ -50,6 +54,10 @@ impl JobService {
     options: serde_json::Value,
   ) -> Result<JobDetailsResponse, DomainError> {
     let job = self.jobs.enqueue(owner, source_id, options).await?;
+    // Before waking a worker, so that clients see `queued` before `processing`
+    self
+      .progress
+      .report_status(owner, JobUpdate::status(job.id, job.status, None));
     self.queue_signal.notify_one();
     info!(job_id = %job.id, %owner, "Job queued");
 

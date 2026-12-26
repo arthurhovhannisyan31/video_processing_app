@@ -29,7 +29,11 @@ pub struct Updates {
 }
 
 impl ProgressReporter for Updates {
-  fn report(&self, owner: &Owner, update: JobUpdate) {
+  fn report_progress(&self, owner: &Owner, update: JobUpdate) {
+    self.report_status(owner, update);
+  }
+
+  fn report_status(&self, owner: &Owner, update: JobUpdate) {
     (self.on_update)(&update);
     self.all.lock().push((owner.clone(), update));
   }

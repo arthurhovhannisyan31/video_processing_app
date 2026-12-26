@@ -26,6 +26,7 @@ use video_processing_server::features::jobs::repository::PostgresJobRepository;
 use video_processing_server::features::jobs::service::JobService;
 use video_processing_server::features::jobs::state::JobState;
 use video_processing_server::features::system::state::SystemState;
+use video_processing_server::features::video::connections::WsConnections;
 use video_processing_server::features::video::service::VideoService;
 use video_processing_server::features::video::state::VideoState;
 use video_processing_server::features::video::worker::job_worker::JobWorker;
@@ -53,7 +54,20 @@ pub async fn setup_server(pool: PgPool) -> Result<TestServer, ServerError> {
 pub async fn setup_router_with_email(
   pool: PgPool,
 ) -> Result<(Router, MockEmailSender), ServerError> {
-  build_test_router(pool, Arc::new(ObjectFileStorage::in_memory())).await
+  let (router, _, email_sender) =
+    build_test_app(pool, Arc::new(ObjectFileStorage::in_memory())).await?;
+
+  Ok((router, email_sender))
+}
+
+/// Same as `setup_router`, also returns the state, to run the job worker and send job updates
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_app(pool: PgPool) -> Result<(Router, AppState), ServerError> {
+  let (router, app_state, _) =
+    build_test_app(pool, Arc::new(ObjectFileStorage::in_memory())).await?;
+
+  Ok((router, app_state))
 }
 
 /// Same as `setup_router`, with the given file storage instead of the in-memory one
@@ -63,17 +77,17 @@ pub async fn setup_router_with_storage(
   pool: PgPool,
   storage: Arc<dyn FileStorage>,
 ) -> Result<Router, ServerError> {
-  let (router, _) = build_test_router(pool, storage).await?;
+  let (router, _, _) = build_test_app(pool, storage).await?;
 
   Ok(router)
 }
 
 #[cfg(test)]
 #[allow(dead_code)]
-async fn build_test_router(
+async fn build_test_app(
   pool: PgPool,
   storage: Arc<dyn FileStorage>,
-) -> Result<(Router, MockEmailSender), ServerError> {
+) -> Result<(Router, AppState, MockEmailSender), ServerError> {
   let app_config = AppConfig::from_env()?;
   let session_store = build_session_store(pool.clone(), &app_config).await?;
 
@@ -96,13 +110,19 @@ async fn build_test_router(
     storage.clone(),
     app_config.quota,
   ));
-  let job_service = JobService::new(jobs_repo.clone(), files_repo, app_config.guest_retention);
+  let connections = Arc::new(WsConnections::default());
+  let job_service = JobService::new(
+    jobs_repo.clone(),
+    files_repo,
+    connections.clone(),
+    app_config.guest_retention,
+  );
   let video_service = VideoService::new(jobs_repo.clone(), file_service.clone());
-  // Not started: tests run workers on demand, see `common/workers.rs`
+  // Not started: tests run it on demand, or build their own with `common/workers.rs`
   let job_worker = Arc::new(JobWorker::new(
     jobs_repo,
     file_service.clone(),
-    video_service.connections.clone(),
+    connections.clone(),
     job_service.queue_signal(),
     app_config.video.clone(),
   ));
@@ -114,6 +134,7 @@ async fn build_test_router(
     video_state: Arc::new(VideoState {
       video_service,
       job_worker,
+      connections,
     }),
     file_state: Arc::new(FileState { file_service }),
     job_state: Arc::new(JobState { job_service }),
@@ -125,7 +146,9 @@ async fn build_test_router(
     storage,
   };
 
-  Ok((build_router(app_state, session_store)?, email_sender))
+  let router = build_router(app_state.clone(), session_store)?;
+
+  Ok((router, app_state, email_sender))
 }
 
 #[cfg(test)]

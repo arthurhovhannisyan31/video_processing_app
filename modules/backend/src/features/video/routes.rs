@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::ws::WebSocket;
 use axum::extract::{DefaultBodyLimit, Multipart, State, WebSocketUpgrade};
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
@@ -22,9 +21,10 @@ use crate::features::jobs::dto::JobDetailsResponse;
 use crate::features::jobs::model::Owner;
 use crate::features::jobs::state::JobState;
 use crate::features::video::inspect::dto::VideoInspectionResponse;
-use crate::features::video::model::VideoStateProgress;
+use crate::features::video::progress::JobUpdate;
 use crate::features::video::spec::{InspectVideoPayload, ProcessVideoPayload};
 use crate::features::video::state::VideoState;
+use crate::features::video::websocket::{reject_connection, serve_connection};
 use crate::router::routes;
 
 pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerError> {
@@ -143,8 +143,12 @@ pub async fn process_video(
 #[utoipa::path(
   get,
   path = routes::VIDEO_WEB_SOCKET,
-  description = "Job progress for the current owner (signed-in user or guest). Server sends \
-`VideoStateProgress` JSON messages.",
+  description = "Live updates on all jobs of the current owner (signed-in user or guest). The \
+server sends a `JobUpdate` JSON message on every status change from `queued` onwards, and a few times \
+a second while a job is processed. Messages aren't replayed: after connecting, read the jobs from the \
+API to get their current state. An owner can have 10 connections; one more is closed with code 1008. \
+A connection too slow to take a status change is closed with code 1013; reconnect and read the jobs \
+again.",
   security(
     ("bearer_auth" = []),
     ("access_token_cookie" = []),
@@ -155,7 +159,7 @@ pub async fn process_video(
     (
       status = 101,
       description = "Switching Protocols to WebSocket.",
-      body = VideoStateProgress,
+      body = JobUpdate,
       headers(
           ("Upgrade" = String, description = "websocket"),
           ("Connection" = String, description = "Upgrade")
@@ -171,12 +175,15 @@ pub async fn websocket_handler(
   ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
   let failed_owner = owner.clone();
+  // Before the response, so that a client that reads its jobs once it is connected misses no update.
+  // If the upgrade fails, the connection is dropped together with the closure
+  let connection = video_state.connections.connect(owner.clone());
+
   ws.on_failed_upgrade(move |err| {
     error!(owner = %failed_owner, error = %err, "Error upgrading websocket");
   })
-  .on_upgrade(move |socket| handle_socket(socket, owner, video_state))
-}
-
-async fn handle_socket(socket: WebSocket, owner: Owner, video_state: Arc<VideoState>) {
-  video_state.video_service.handle_socket(socket, owner).await;
+  .on_upgrade(async move |socket| match connection {
+    Some(connection) => serve_connection(socket, connection).await,
+    None => reject_connection(socket, &owner).await,
+  })
 }

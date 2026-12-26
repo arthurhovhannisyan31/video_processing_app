@@ -18,6 +18,7 @@ use crate::features::jobs::repository::PostgresJobRepository;
 use crate::features::jobs::service::JobService;
 use crate::features::jobs::state::JobState;
 use crate::features::system::state::SystemState;
+use crate::features::video::connections::WsConnections;
 use crate::features::video::service::VideoService;
 use crate::features::video::state::VideoState;
 use crate::features::video::worker::job_worker::JobWorker;
@@ -55,12 +56,18 @@ impl AppState {
         token_ttl: app_config.password_reset_ttl,
       },
     );
-    let job_service = JobService::new(jobs_repo.clone(), files_repo, app_config.guest_retention);
+    let connections = Arc::new(WsConnections::default());
+    let job_service = JobService::new(
+      jobs_repo.clone(),
+      files_repo,
+      connections.clone(),
+      app_config.guest_retention,
+    );
     let video_service = VideoService::new(jobs_repo.clone(), file_service.clone());
     let job_worker = Arc::new(JobWorker::new(
       jobs_repo,
       file_service.clone(),
-      video_service.connections.clone(),
+      connections.clone(),
       job_service.queue_signal(),
       app_config.video.clone(),
     ));
@@ -73,6 +80,7 @@ impl AppState {
       video_state: Arc::new(VideoState {
         video_service,
         job_worker,
+        connections,
       }),
       file_state: Arc::new(FileState { file_service }),
       job_state: Arc::new(JobState { job_service }),

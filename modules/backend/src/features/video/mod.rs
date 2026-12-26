@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod configs;
+pub mod connections;
 pub mod constants;
 pub mod helpers;
 pub mod inspect;
@@ -11,4 +12,5 @@ pub mod service;
 pub mod spec;
 pub mod state;
 pub mod types;
+pub mod websocket;
 pub mod worker;
