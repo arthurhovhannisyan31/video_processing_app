@@ -85,8 +85,11 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
   extensions (handlers take `owner: Owner`): user from a JWT (Bearer header, else `access_token` cookie; invalid → 401,
   never guest) or guest from the session cookie. Cookie-authenticated POST/PUT/PATCH/DELETE and WebSocket requests need
   an `Origin` from `BACKEND_CORS_ORIGINS` (else 403). Never log the session id; log the owner (`Display`).
-- Job read routes (`GET /video/jobs`, `/{id}`, `/{id}/logs`) live in `features/jobs`, with their own router so that they
-  aren't rate limited. DTOs never include `files.path` or the guest session id; another owner's job is a 404.
+- Deleting a job (`JobService::delete`): rows first, then `RunningJobs::cancel` (`features/jobs/running.rs`), then the
+  objects under `jobs/{id}/`. Keep this order: a cancelled job that still has its row goes back to the queue. Code that
+  stores a file must discard it when its row is gone.
+- Job read routes (`GET /video/jobs`, `/{id}`, `/{id}/logs`) and `DELETE /video/jobs/{id}` live in
+  `features/jobs`, with their own router so that they aren't rate limited. DTOs never include `files.path` or the guest session id; another owner's job is a 404.
 - File content (`GET /video/jobs/{id}/files/{kind}`) is served by `features/files/routes.rs` through `FileService::open`,
   also with its own router and no rate limit. Reads in `core/storage.rs` use a client without a request timeout and
   limit only the waits on storage, so paused videos keep working; don't add a total timeout there.

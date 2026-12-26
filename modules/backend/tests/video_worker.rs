@@ -515,13 +515,14 @@ mod test_video_worker {
         signal.notify_one();
       }
     });
+    let running = setup.running.clone();
     let (worker, updates) = setup.build();
-    assert!(!worker.cancel(id), "not running yet");
+    assert!(!running.cancel(id), "not running yet");
 
     let shutdown = CancellationToken::new();
     let cancel = async {
       started.notified().await;
-      assert!(worker.cancel(id));
+      assert!(running.cancel(id));
     };
     let (result, ()) = tokio::join!(worker.run_next(&shutdown), cancel);
     assert_eq!(result?, Some(id));
@@ -529,7 +530,7 @@ mod test_video_worker {
     assert_eq!(get_job(&pool, &owner, id).await.status, JobStatus::Queued);
     let last = updates.all.lock().last().unwrap().1.clone();
     assert_eq!((last.status, last.progress), (JobStatus::Queued, 0.0));
-    assert!(!worker.cancel(id), "not running any more");
+    assert!(!running.cancel(id), "not running any more");
 
     Ok(())
   }

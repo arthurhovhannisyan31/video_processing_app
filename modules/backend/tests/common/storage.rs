@@ -1,4 +1,4 @@
-//! A file storage that misbehaves during uploads
+//! A file storage that misbehaves during uploads and deletions
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -9,12 +9,15 @@ use video_processing_server::core::storage::{
   FileStorage, ObjectFileStorage, ObjectInfo, ObjectReader, StorageError,
 };
 
-type OnPut = Box<dyn Fn() -> BoxFuture<'static, Result<(), StorageError>> + Send + Sync>;
+type Hook = Box<dyn Fn() -> BoxFuture<'static, Result<(), StorageError>> + Send + Sync>;
 
-/// Storage that runs `on_put` before it stores a file; an error from it fails the upload
+/// Storage that runs `on_put` before and `after_put` after it stores a file; an error from them
+/// fails the upload
 pub struct StubStorage {
   inner: Arc<dyn FileStorage>,
-  on_put: OnPut,
+  on_put: Hook,
+  after_put: Hook,
+  is_delete_broken: bool,
 }
 
 impl StubStorage {
@@ -37,6 +40,33 @@ impl StubStorage {
     Arc::new(Self {
       inner,
       on_put: Box::new(move || Box::pin(on_put())),
+      after_put: Box::new(|| Box::pin(async { Ok(()) })),
+      is_delete_broken: false,
+    })
+  }
+
+  #[allow(dead_code)]
+  pub fn with_after_put<F, Fut>(inner: Arc<dyn FileStorage>, after_put: F) -> Arc<Self>
+  where
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<(), StorageError>> + Send + 'static,
+  {
+    Arc::new(Self {
+      inner,
+      on_put: Box::new(|| Box::pin(async { Ok(()) })),
+      after_put: Box::new(move || Box::pin(after_put())),
+      is_delete_broken: false,
+    })
+  }
+
+  /// Fails every deletion
+  #[allow(dead_code)]
+  pub fn with_broken_delete(inner: Arc<dyn FileStorage>) -> Arc<Self> {
+    Arc::new(Self {
+      inner,
+      on_put: Box::new(|| Box::pin(async { Ok(()) })),
+      after_put: Box::new(|| Box::pin(async { Ok(()) })),
+      is_delete_broken: true,
     })
   }
 }
@@ -45,7 +75,10 @@ impl StubStorage {
 impl FileStorage for StubStorage {
   async fn put_file(&self, key: &str, path: &Path) -> Result<u64, StorageError> {
     (self.on_put)().await?;
-    self.inner.put_file(key, path).await
+    let size = self.inner.put_file(key, path).await?;
+    (self.after_put)().await?;
+
+    Ok(size)
   }
 
   async fn read(&self, key: &str) -> Result<ObjectReader, StorageError> {
@@ -61,6 +94,9 @@ impl FileStorage for StubStorage {
   }
 
   async fn delete(&self, key: &str) -> Result<(), StorageError> {
+    if self.is_delete_broken {
+      return Err(StorageError::Unavailable(key.to_string()));
+    }
     self.inner.delete(key).await
   }
 

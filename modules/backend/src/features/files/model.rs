@@ -25,7 +25,12 @@ text_enum!(FileKind {
 
 /// Key of a job's object in storage. It never contains anything the user sent
 pub fn object_key(job_id: JobId, kind: FileKind, extension: &str) -> String {
-  format!("jobs/{job_id}/{kind}.{extension}")
+  format!("{}/{kind}.{extension}", object_prefix(job_id))
+}
+
+/// Everything stored for a job is under this prefix
+pub fn object_prefix(job_id: JobId) -> String {
+  format!("jobs/{job_id}")
 }
 
 /// A `files` row. While `stored_at` is `None` it is only a quota reservation.

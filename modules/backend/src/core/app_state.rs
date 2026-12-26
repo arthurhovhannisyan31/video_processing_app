@@ -60,6 +60,7 @@ impl AppState {
     let job_service = JobService::new(
       jobs_repo.clone(),
       files_repo,
+      file_service.clone(),
       connections.clone(),
       app_config.guest_retention,
     );
@@ -69,6 +70,7 @@ impl AppState {
       file_service.clone(),
       connections.clone(),
       job_service.queue_signal(),
+      job_service.running_jobs(),
       app_config.video.clone(),
     ));
 

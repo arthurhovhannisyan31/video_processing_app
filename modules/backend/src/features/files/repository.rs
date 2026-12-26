@@ -130,14 +130,21 @@ impl FileRepository for PostgresFileRepository {
     )
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|err| {
-      let constraint = err.as_database_error().and_then(|db| db.constraint());
-      if constraint == Some(FILES_JOB_KIND_CONSTRAINT) {
-        return DomainError::FileAlreadyExists;
+    .or_else(|err| {
+      let db_error = err.as_database_error();
+      if db_error.and_then(|db| db.constraint()) == Some(FILES_JOB_KIND_CONSTRAINT) {
+        return Err(DomainError::FileAlreadyExists);
+      }
+      // The job was found, but its deletion was committed before the insert
+      if db_error.is_some_and(|db| db.is_foreign_key_violation()) {
+        return Ok(None);
       }
       error!(job_id = %file.job_id, error = %err, "Failed to create file");
-      DomainError::SqlxError(err)
+      Err(DomainError::SqlxError(err))
     })?;
+    if row.is_none() {
+      return Ok(None);
+    }
     tx.commit().await?;
 
     row.map(StoredFile::try_from).transpose()

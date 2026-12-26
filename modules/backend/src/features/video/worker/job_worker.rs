@@ -1,10 +1,8 @@
-use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::Arc;
 
 use futures_util::FutureExt;
-use parking_lot::Mutex;
 use serde::Deserialize;
 use tokio::sync::Notify;
 use tokio::time::sleep;
@@ -20,6 +18,7 @@ use crate::features::jobs::model::{
   Job, JobId, JobProgress, JobStatus, JobType, NewJobLog, StatusTransition,
 };
 use crate::features::jobs::repository::JobRepository;
+use crate::features::jobs::running::RunningJobs;
 use crate::features::video::constants::{JOB_MAX_ATTEMPTS, SOURCE_FILE_NAME, WORKER_POLL_INTERVAL};
 use crate::features::video::helpers::create_temp_dir;
 use crate::features::video::inspect::ffprobe_mapper::map_media_meta;
@@ -40,8 +39,7 @@ pub struct JobWorker {
   progress: Arc<dyn ProgressReporter>,
   queue_signal: Arc<Notify>,
   config: VideoConfig,
-  /// Cancels the processing of each job that is running now
-  running: Mutex<HashMap<JobId, CancellationToken>>,
+  running: Arc<RunningJobs>,
 }
 
 /// How the processing of a job ended, before it is saved
@@ -66,6 +64,7 @@ impl JobWorker {
     files: Arc<FileService>,
     progress: Arc<dyn ProgressReporter>,
     queue_signal: Arc<Notify>,
+    running: Arc<RunningJobs>,
     config: VideoConfig,
   ) -> Self {
     Self {
@@ -74,24 +73,12 @@ impl JobWorker {
       progress,
       queue_signal,
       config,
-      running: Mutex::new(HashMap::new()),
+      running,
     }
   }
 
   pub fn queue_signal(&self) -> &Notify {
     &self.queue_signal
-  }
-
-  /// Stops the processing of a job. Returns `false` when it isn't running. A job that still exists
-  /// goes back to the queue, so delete it first to stop it for good
-  pub fn cancel(&self, job_id: JobId) -> bool {
-    let running = self.running.lock();
-    let token = running.get(&job_id);
-    if let Some(token) = token {
-      token.cancel();
-    }
-
-    token.is_some()
   }
 
   /// Requeues jobs that a restart interrupted, or fails them after too many attempts. Call it only
@@ -123,10 +110,10 @@ impl JobWorker {
       JobUpdate::status(job.id, JobStatus::Processing, None),
     );
 
-    let cancelled = shutdown.child_token();
-    self.running.lock().insert(job.id, cancelled.clone());
+    // A job deleted before this line can't be cancelled, but then its source isn't found any more
+    let cancelled = self.running.start(job.id, shutdown);
     let outcome = self.process(&job, &cancelled).await;
-    self.running.lock().remove(&job.id);
+    self.running.finish(job.id);
 
     match outcome {
       Outcome::Stored(output) => self.finish(&job, &output, shutdown).await,
@@ -242,14 +229,16 @@ impl JobWorker {
     self.save(job, failed(&message), shutdown).await;
   }
 
-  /// Puts a cancelled job back in the queue
+  /// Puts a cancelled job back in the queue, or cleans up after it if it was deleted
   async fn interrupt(&self, job: &Job, shutdown: &CancellationToken) {
-    let transition = interrupted(job);
-    info!(job_id = %job.id, status = %transition.to, "Processing interrupted");
+    info!(job_id = %job.id, "Processing interrupted");
 
     // The status first: storage may be too slow for the time left until the server is killed
-    self.save(job, transition, shutdown).await;
-    self.discard_output(job).await;
+    match self.save(job, interrupted(job), shutdown).await {
+      Saved::Yes | Saved::Unknown => self.discard_output(job).await,
+      // The output may have been stored after the deletion removed the other objects
+      Saved::JobGone => self.files.delete_objects(job.id).await,
+    }
   }
 
   /// Saves a status and reports it, trying again while the database is unavailable. Otherwise the

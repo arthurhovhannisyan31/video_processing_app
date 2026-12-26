@@ -74,6 +74,7 @@ All routes are nested under `/api`.
 | POST   | `/video/jobs`           | Queue a stored video for processing (JSON), returns the job (`202`)         |
 | GET    | `/video/jobs`           | List your jobs, newest first (`limit` 1-100, default 20; `offset`)          |
 | GET    | `/video/jobs/{id}`      | A job with its files and inspection data                                    |
+| DELETE | `/video/jobs/{id}`      | Delete a job in any status, with its files and logs                         |
 | GET    | `/video/jobs/{id}/logs` | Steps of a job, oldest first                                                |
 | GET    | `/video/jobs/{id}/files/{kind}` | Content of the `source` or `output` file, with ranges; `?download=true` |
 | GET/WS | `/video/ws`             | WebSocket for live job progress (`JobUpdate` messages)                      |
@@ -127,6 +128,10 @@ Notes:
 - Background workers (`features/video/worker/`) process queued jobs, oldest first, for users and guests alike. The output
   is inspected, stored under the job's owner and counts towards their quota. The job ends in `done`, or in `error` with a
   reason that is safe to show (timeout, `ffmpeg` error, missing source, no space left, storage unavailable).
+- `DELETE /video/jobs/{id}` works in every status and returns `204`; an unknown job, another owner's job and a second
+  delete give `404`. The rows go first, which frees the space at once, then a running `ffmpeg` is stopped, then the
+  objects are deleted. An object that can't be deleted is only logged and stays in storage. An upload or worker that
+  finishes after the deletion discards its result. Open WebSockets aren't told about deletions.
 - On SIGTERM or SIGINT the server accepts no more requests, gives open ones 5 seconds, stops `ffmpeg` and requeues the
   running jobs; it exits within 8 seconds, below Docker's default of 10. Jobs left in `processing` by a crash are requeued
   at the next start. A job interrupted in its third attempt ends in `error`. This assumes a single backend instance.
@@ -138,7 +143,7 @@ Notes:
 - Password reset tokens are stored hashed, expire after `BACKEND_PASSWORD_RESET_TTL_MIN` minutes (default 30), and can
   be requested at most once per minute per user. A successful reset invalidates JWTs issued before it.
 - The two video POST routes enforce a max upload body size. In production, auth routes, the video POST
-  routes and `/video/ws` are rate limited per IP via `tower_governor`; the job read and file routes aren't.
+  routes and `/video/ws` are rate limited per IP via `tower_governor`; the other job and file routes aren't.
 
 ## Prerequisites
 

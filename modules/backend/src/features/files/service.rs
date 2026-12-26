@@ -8,7 +8,7 @@ use tracing::{error, warn};
 use crate::core::app_config::QuotaConfig;
 use crate::core::error::{DomainError, ServerError};
 use crate::core::storage::{FileStorage, ObjectReader, StorageError};
-use crate::features::files::model::{FileKind, NewStoredFile, StoredFile};
+use crate::features::files::model::{FileKind, NewStoredFile, StoredFile, object_prefix};
 use crate::features::files::range::ByteRange;
 use crate::features::files::repository::FileRepository;
 use crate::features::jobs::model::{JobId, Owner};
@@ -174,6 +174,23 @@ impl FileService {
         stream,
       },
     })
+  }
+
+  /// Deletes every object of a job whose rows are gone. Failures are only logged, cleanup removes
+  /// what is left
+  pub async fn delete_objects(&self, job_id: JobId) {
+    let objects = match self.storage.list(Some(&object_prefix(job_id))).await {
+      Ok(objects) => objects,
+      Err(err) => {
+        warn!(%job_id, error = %err, "Failed to list objects of a deleted job");
+        return;
+      }
+    };
+    for object in objects {
+      if let Err(err) = self.storage.delete(&object.key).await {
+        warn!(%job_id, error = %err, "Failed to delete object of a deleted job");
+      }
+    }
   }
 
   async fn store_reserved(
