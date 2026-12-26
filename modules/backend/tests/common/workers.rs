@@ -15,6 +15,7 @@ use video_processing_server::features::files::repository::PostgresFileRepository
 use video_processing_server::features::files::service::FileService;
 use video_processing_server::features::jobs::model::{Job, JobId, JobStatus, Owner};
 use video_processing_server::features::jobs::repository::{JobRepository, PostgresJobRepository};
+use video_processing_server::features::jobs::running::RunningJobs;
 use video_processing_server::features::video::progress::{JobUpdate, ProgressReporter};
 use video_processing_server::features::video::worker::job_worker::JobWorker;
 
@@ -46,6 +47,7 @@ pub struct WorkerSetup {
   pub quota: QuotaConfig,
   pub config: VideoConfig,
   pub on_update: OnUpdate,
+  pub running: Arc<RunningJobs>,
 }
 
 impl WorkerSetup {
@@ -57,6 +59,7 @@ impl WorkerSetup {
       quota: UNLIMITED,
       config: AppConfig::from_env().unwrap().video,
       on_update: Box::new(|_| {}),
+      running: Arc::new(RunningJobs::default()),
     }
   }
 
@@ -76,6 +79,7 @@ impl WorkerSetup {
       Arc::new(files),
       updates.clone(),
       Arc::new(Notify::new()),
+      self.running,
       self.config,
     );
 

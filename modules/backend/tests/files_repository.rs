@@ -2,6 +2,8 @@ mod common;
 
 #[cfg(test)]
 mod test_files_repository {
+  use std::time::Duration;
+
   use serde_json::json;
   use sqlx::PgPool;
   use video_processing_server::core::error::DomainError;
@@ -44,6 +46,30 @@ mod test_files_repository {
     assert!(files.delete(file.id).await?);
     assert!(!files.delete(file.id).await?);
     assert!(files.find_for_jobs(&owner, &[job.id]).await?.is_empty());
+
+    Ok(())
+  }
+
+  /// The insert finds the job, waits for its deletion and then has nothing to refer to
+  #[sqlx::test]
+  async fn test_reserve_during_job_deletion(pool: PgPool) -> Result<(), DomainError> {
+    let jobs = PostgresJobRepository::new(pool.clone());
+    let files = PostgresFileRepository::new(pool.clone());
+    let owner = guest();
+    let job = create_job(&jobs, &owner).await;
+
+    let mut tx = pool.begin().await?;
+    sqlx::query_scalar!("DELETE FROM jobs RETURNING id")
+      .fetch_one(&mut *tx)
+      .await?;
+    let reserve = files.reserve(&owner, new_file(job.id, FileKind::Source), &UNLIMITED);
+    let commit = async {
+      tokio::time::sleep(Duration::from_millis(300)).await;
+      tx.commit().await
+    };
+    let (reserved, committed) = tokio::join!(reserve, commit);
+    committed?;
+    assert_eq!(reserved?, None);
 
     Ok(())
   }

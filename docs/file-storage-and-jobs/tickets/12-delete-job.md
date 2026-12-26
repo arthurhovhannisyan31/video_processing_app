@@ -16,12 +16,12 @@ Users and guests can delete their own jobs in any status, which stops any work a
 
 ## Acceptance criteria
 
-- [ ] Works in every status, including `inspecting` and `expired`
-- [ ] Deleting a running job stops ffmpeg and frees the worker within a few seconds
-- [ ] Deleting a queued job means it never starts
-- [ ] The space is available again immediately
-- [ ] No rows or objects remain, even if the job finishes at the same moment
-- [ ] A second delete and another owner's job return 404
+- [x] Works in every status, including `inspecting` and `expired`
+- [x] Deleting a running job stops ffmpeg and frees the worker within a few seconds
+- [x] Deleting a queued job means it never starts
+- [x] The space is available again immediately
+- [x] No rows or objects remain, even if the job finishes at the same moment
+- [x] A second delete and another owner's job return 404
 
 ## Tests
 

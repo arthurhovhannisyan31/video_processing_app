@@ -16,14 +16,16 @@ mod test_video_enqueue_api {
   use tokio::time::timeout;
   use uuid::Uuid;
   use video_processing_server::core::error::{ErrorBody, ServerError};
+  use video_processing_server::core::storage::ObjectFileStorage;
   use video_processing_server::features::files::model::FileId;
   use video_processing_server::features::files::repository::PostgresFileRepository;
+  use video_processing_server::features::files::service::FileService;
   use video_processing_server::features::jobs::repository::PostgresJobRepository;
   use video_processing_server::features::jobs::service::JobService;
   use video_processing_server::features::video::connections::WsConnections;
   use video_processing_server::router::routes;
 
-  use crate::common::repositories::{FIRST_EMAIL, user};
+  use crate::common::repositories::{FIRST_EMAIL, UNLIMITED, user};
   use crate::utils::{
     processing_payload, setup_owner_servers, setup_router, setup_user_server, with_base_route,
   };
@@ -389,9 +391,12 @@ mod test_video_enqueue_api {
 
   #[sqlx::test(fixtures("create_user", "create_second_user", "create_jobs"))]
   async fn test_only_queued_jobs_wake_the_workers(pool: PgPool) -> Result<(), ServerError> {
+    let files = Arc::new(PostgresFileRepository::new(pool.clone()));
+    let storage = Arc::new(ObjectFileStorage::in_memory());
     let service = JobService::new(
       Arc::new(PostgresJobRepository::new(pool.clone())),
-      Arc::new(PostgresFileRepository::new(pool.clone())),
+      files.clone(),
+      Arc::new(FileService::new(files, storage, UNLIMITED)),
       Arc::new(WsConnections::default()),
       Duration::from_secs(3600),
     );

@@ -64,8 +64,16 @@ pub async fn setup_router_with_email(
 #[cfg(test)]
 #[allow(dead_code)]
 pub async fn setup_app(pool: PgPool) -> Result<(Router, AppState), ServerError> {
-  let (router, app_state, _) =
-    build_test_app(pool, Arc::new(ObjectFileStorage::in_memory())).await?;
+  setup_app_with_storage(pool, Arc::new(ObjectFileStorage::in_memory())).await
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_app_with_storage(
+  pool: PgPool,
+  storage: Arc<dyn FileStorage>,
+) -> Result<(Router, AppState), ServerError> {
+  let (router, app_state, _) = build_test_app(pool, storage).await?;
 
   Ok((router, app_state))
 }
@@ -114,6 +122,7 @@ async fn build_test_app(
   let job_service = JobService::new(
     jobs_repo.clone(),
     files_repo,
+    file_service.clone(),
     connections.clone(),
     app_config.guest_retention,
   );
@@ -124,6 +133,7 @@ async fn build_test_app(
     file_service.clone(),
     connections.clone(),
     job_service.queue_signal(),
+    job_service.running_jobs(),
     app_config.video.clone(),
   ));
   let app_state = AppState {

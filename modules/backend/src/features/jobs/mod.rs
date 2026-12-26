@@ -4,5 +4,6 @@ pub mod locks;
 pub mod model;
 pub mod repository;
 pub mod routes;
+pub mod running;
 pub mod service;
 pub mod state;

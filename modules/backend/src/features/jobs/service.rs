@@ -8,35 +8,42 @@ use tracing::info;
 use crate::core::error::DomainError;
 use crate::features::files::model::{FileId, StoredFile};
 use crate::features::files::repository::FileRepository;
+use crate::features::files::service::FileService;
 use crate::features::jobs::dto::{
   JobDetailsResponse, JobListItem, JobListQuery, JobListResponse, JobLogResponse,
 };
 use crate::features::jobs::model::{JobId, JobLog, Owner};
 use crate::features::jobs::repository::JobRepository;
+use crate::features::jobs::running::RunningJobs;
 use crate::features::video::progress::{JobUpdate, ProgressReporter};
 
-/// Lists, shows and queues jobs. A job of another owner looks the same as one that doesn't exist
+/// Lists, shows, queues and deletes jobs. A job of another owner looks the same as one that doesn't exist
 pub struct JobService {
   jobs: Arc<dyn JobRepository>,
   files: Arc<dyn FileRepository>,
+  file_service: Arc<FileService>,
   progress: Arc<dyn ProgressReporter>,
   guest_retention: Duration,
   queue_signal: Arc<Notify>,
+  running: Arc<RunningJobs>,
 }
 
 impl JobService {
   pub fn new(
     jobs: Arc<dyn JobRepository>,
     files: Arc<dyn FileRepository>,
+    file_service: Arc<FileService>,
     progress: Arc<dyn ProgressReporter>,
     guest_retention: Duration,
   ) -> Self {
     Self {
       jobs,
       files,
+      file_service,
       progress,
       guest_retention,
       queue_signal: Arc::new(Notify::new()),
+      running: Arc::new(RunningJobs::default()),
     }
   }
 
@@ -44,6 +51,11 @@ impl JobService {
   /// worker has to take jobs until the queue is empty
   pub fn queue_signal(&self) -> Arc<Notify> {
     self.queue_signal.clone()
+  }
+
+  /// Workers register their jobs here, so that `delete` can stop them
+  pub fn running_jobs(&self) -> Arc<RunningJobs> {
+    self.running.clone()
   }
 
   /// Queues the job of a source file for processing and wakes a worker
@@ -118,6 +130,20 @@ impl JobService {
     let files = self.files.find_for_jobs(owner, &[id]).await?;
 
     Ok(JobDetailsResponse::new(job, &files, self.guest_retention))
+  }
+
+  /// Deletes the job in any status, stops its processing and frees its space. An upload or worker
+  /// that is still busy with the job finds the rows gone and discards its own result
+  pub async fn delete(&self, owner: &Owner, id: JobId) -> Result<(), DomainError> {
+    if !self.jobs.delete(owner, id).await? {
+      return Err(DomainError::JobNotFound);
+    }
+    // After the deletion, otherwise the worker would put the job back in the queue
+    let was_running = self.running.cancel(id);
+    info!(job_id = %id, %owner, was_running, "Job deleted");
+    self.file_service.delete_objects(id).await;
+
+    Ok(())
   }
 
   /// Logs of the job, oldest first
