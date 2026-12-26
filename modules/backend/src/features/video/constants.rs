@@ -24,3 +24,10 @@ pub const ERROR_MESSAGE_MAX_LEN: usize = 1024;
 pub const JOB_MAX_ATTEMPTS: i32 = 3;
 // Idle workers are woken for new jobs; polling is the fallback, also after a database error
 pub const WORKER_POLL_INTERVAL: Duration = Duration::from_secs(5);
+pub const WS_MAX_CONNECTIONS_PER_OWNER: usize = 10;
+// Updates waiting for one WebSocket. Progress may not use the reserved part, which is for statuses
+pub const WS_CONNECTION_BUFFER_SIZE: usize = 64;
+pub const WS_STATUS_RESERVED_SIZE: usize = 32;
+// A client that hasn't answered a ping by the next one is gone
+pub const WS_PING_INTERVAL: Duration = Duration::from_secs(30);
+pub const WS_SEND_TIMEOUT: Duration = Duration::from_secs(10);

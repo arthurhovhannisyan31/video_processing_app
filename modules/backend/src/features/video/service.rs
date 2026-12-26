@@ -1,13 +1,8 @@
-use std::collections::hash_map::Entry;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::Multipart;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
-use futures_util::stream::SplitSink;
-use futures_util::{SinkExt, StreamExt};
-use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
 use crate::core::error::{DomainError, ServerError};
@@ -24,12 +19,10 @@ use crate::features::video::helpers::create_temp_dir;
 use crate::features::video::inspect;
 use crate::features::video::inspect::dto::VideoInspectionResponse;
 use crate::features::video::inspect::utils::{get_display_file_name, get_failure_message};
-use crate::features::video::model::{MediaMetadata, VideoStateProgress};
+use crate::features::video::model::MediaMetadata;
 use crate::features::video::process::configs::mime_type;
-use crate::features::video::progress::WsConnections;
 
 pub struct VideoService {
-  pub connections: Arc<WsConnections>,
   pub media_data_cache: MediaDataCache,
   jobs: Arc<dyn JobRepository>,
   files: Arc<FileService>,
@@ -45,7 +38,6 @@ struct InspectedUpload {
 impl VideoService {
   pub fn new(jobs: Arc<dyn JobRepository>, files: Arc<FileService>) -> Self {
     Self {
-      connections: Arc::new(WsConnections::default()),
       media_data_cache: build_media_data_cache(),
       jobs,
       files,
@@ -213,100 +205,4 @@ impl VideoService {
 
     err
   }
-
-  pub async fn handle_socket(&self, socket: WebSocket, owner: Owner) {
-    let (mut sink, mut stream) = socket.split();
-    let (tx, mut rx) = mpsc::channel::<VideoStateProgress>(10);
-
-    let mut has_conflict = false;
-    {
-      let mut connections_map = self.connections.map.write();
-      match connections_map.entry(owner.clone()) {
-        Entry::Vacant(v) => {
-          v.insert(tx);
-        }
-        Entry::Occupied(_o) => {
-          has_conflict = true;
-          warn!(owner = %owner, "Conflicting key for video WS connections map");
-        }
-      }
-    }
-
-    if has_conflict {
-      if let Err(err) = send_close_message(
-        &mut sink,
-        close_code::NORMAL,
-        "Duplicated connections are not allowed: Closing channel",
-      )
-      .await
-      {
-        error!(error = %err, "Failed sending ws close message");
-      }
-
-      return;
-    }
-
-    loop {
-      tokio::select! {
-        progress_msg = rx.recv() => {
-          if let Some(msg) = progress_msg {
-            let message = match serde_json::to_string(&msg) {
-              Ok(text) => Message::from(text),
-              Err(err) => {
-                error!(owner = %owner, error = %err, "Failed to serialize progress message");
-                continue;
-              }
-            };
-
-            if let Err(err) = sink.send(message).await {
-              error!(owner = %owner, error = %err, "Failed to send message to user");
-
-              break; // Disconnect if the socket is broken
-            }
-          }
-          // Err case is not needed. Sender is not dropped by ffmpeg runner so channel only closed
-          // when removed from connections_map.
-        }
-        client_msg = stream.next() => {
-          match client_msg{
-            // Ping, Pong, Close are handled
-            Some(Ok(_msg)) => {}
-            // Connection reset without closing handshake
-            Some(Err(err)) => {
-              warn!(owner = %owner, err = %err, "Error receiving message from user");
-
-              if let Err(err) = send_close_message(&mut sink, close_code::ERROR, "Error occurred: Closing channel").await {
-                error!(error = %err, "Failed sending ws close message");
-              }
-
-              break;
-            }
-            // Connection closed
-            None => {
-              warn!(owner = %owner, "WebSocket connection has been closed by user");
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    let mut connections_map = self.connections.map.write();
-    connections_map.remove(&owner);
-  }
-}
-
-async fn send_close_message(
-  socket_sink: &mut SplitSink<WebSocket, Message>,
-  code: u16,
-  reason: &str,
-) -> Result<(), ServerError> {
-  socket_sink
-    .send(Message::Close(Some(CloseFrame {
-      code,
-      reason: reason.into(),
-    })))
-    .await?;
-
-  Ok(())
 }

@@ -17,12 +17,12 @@ Every open tab and device of a user, and every tab of a guest session, shows liv
 
 ## Acceptance criteria
 
-- [ ] Two connections of one user receive the same messages
-- [ ] Closing one leaves the other working
-- [ ] Owners never receive messages about other owners' jobs, including a guest and a user in the same browser
-- [ ] Two jobs with the same file name can be told apart
-- [ ] After `done` arrives, the output can be downloaded straight away
-- [ ] Closed connections are removed from memory
+- [x] Two connections of one user receive the same messages
+- [x] Closing one leaves the other working
+- [x] Owners never receive messages about other owners' jobs, including a guest and a user in the same browser
+- [x] Two jobs with the same file name can be told apart
+- [x] After `done` arrives, the output can be downloaded straight away
+- [x] Closed connections are removed from memory
 
 ## Tests
 

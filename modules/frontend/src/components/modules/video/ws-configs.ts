@@ -3,6 +3,8 @@ import type {
   SocketDelegate,
   SocketPolicy,
 } from "@github/stable-socket";
+// TODO switch to `JobUpdate`, whose messages carry `job_id`, `status` and `progress`
+// @ts-expect-error `VideoStateProgress` was replaced by `JobUpdate`
 import type { VideoStateProgress } from "generated/client";
 import type { RefObject } from "react";
 

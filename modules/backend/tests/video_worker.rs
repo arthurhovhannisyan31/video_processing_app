@@ -25,6 +25,7 @@ mod test_video_worker {
   use video_processing_server::features::jobs::repository::{JobRepository, PostgresJobRepository};
   use video_processing_server::features::video::inspect::ffprobe_mapper::map_media_meta;
   use video_processing_server::features::video::inspect::ffprobe_runner::inspect_file;
+  use video_processing_server::features::video::progress::JobUpdate;
   use video_processing_server::features::video::worker::pool::start_workers;
 
   use crate::common::repositories::{FIRST_EMAIL, UNLIMITED, guest, new_file, user};
@@ -444,7 +445,7 @@ mod test_video_worker {
     }
     let queued_at = get_job(&pool, &owner, ids[0]).await.queued_at;
 
-    let (worker, _) = WorkerSetup::new(&pool, storage.clone()).build();
+    let (worker, updates) = WorkerSetup::new(&pool, storage.clone()).build();
     worker.recover().await?;
 
     let retried = get_job(&pool, &owner, ids[0]).await;
@@ -456,6 +457,14 @@ mod test_video_worker {
     let message =
       "Processing was interrupted too many times. Please try again, or use other options";
     assert_eq!(failed.error.as_deref(), Some(message));
+    let reported: Vec<_> = updates.all.lock().iter().map(|(_, u)| u.clone()).collect();
+    assert_eq!(
+      reported,
+      [
+        JobUpdate::status(ids[0], JobStatus::Queued, None),
+        JobUpdate::status(ids[1], JobStatus::Error, Some(message.to_string())),
+      ]
+    );
     for id in &ids {
       assert_eq!(output(&pool, &owner, *id).await, None);
     }
@@ -519,7 +528,7 @@ mod test_video_worker {
 
     assert_eq!(get_job(&pool, &owner, id).await.status, JobStatus::Queued);
     let last = updates.all.lock().last().unwrap().1.clone();
-    assert!(last.progress < 1.0, "{last:?}");
+    assert_eq!((last.status, last.progress), (JobStatus::Queued, 0.0));
     assert!(!worker.cancel(id), "not running any more");
 
     Ok(())

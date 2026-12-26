@@ -15,11 +15,14 @@ mod test_video_auth {
   use sqlx::PgPool;
   use uuid::Uuid;
   use video_processing_server::core::error::ServerError;
+  use video_processing_server::core::session::SessionId;
+  use video_processing_server::features::jobs::model::Owner;
   use video_processing_server::router::routes;
 
+  use crate::common::repositories::{FIRST_EMAIL, user};
   use crate::utils::{
-    allowed_origin, build_token, get_authorization_token, jwt_secret, setup_guest_server,
-    setup_router, with_base_route,
+    allowed_origin, build_token, get_authorization_token, jwt_secret, setup_app, setup_router,
+    with_base_route,
   };
 
   const UNKNOWN_ORIGIN: &str = "http://evil.example";
@@ -111,8 +114,8 @@ mod test_video_auth {
     assert!(ws.receive_message().await.is_pong());
   }
 
-  async fn assert_closed_as_duplicate(ws: &mut TestWebSocket) {
-    assert!(ws.receive_message().await.is_close());
+  fn guest(session: &str) -> Owner {
+    Owner::Guest(SessionId(session.parse().unwrap()))
   }
 
   async fn valid_token(server: &TestServer) -> String {
@@ -164,17 +167,22 @@ mod test_video_auth {
   #[sqlx::test]
   async fn test_issued_session_cookie_identifies_guest(pool: PgPool) -> Result<(), ServerError> {
     // Keeps the cookie of the first response, like a browser
-    let server = setup_guest_server(pool).await?;
-    server
+    let (router, app_state) = setup_app(pool).await?;
+    let mut server = TestServer::builder()
+      .save_cookies()
+      .http_transport()
+      .build(router);
+    server.add_header(header::ORIGIN, allowed_origin());
+    let response = server
       .post(&with_base_route(routes::VIDEO_INSPECT))
       .multipart(MultipartForm::new().add_text("unknown", "value"))
       .expect_failure()
       .await;
+    let owner = guest(response.cookie("session").value());
 
-    let mut first = connect(&server, &vec![]).await;
-    assert_open(&mut first).await;
-    let mut second = connect(&server, &vec![]).await;
-    assert_closed_as_duplicate(&mut second).await;
+    let _first = connect(&server, &vec![]).await;
+    let _second = connect(&server, &vec![]).await;
+    assert_eq!(app_state.video_state.connections.count(&owner), 2);
 
     Ok(())
   }
@@ -183,20 +191,19 @@ mod test_video_auth {
   async fn test_same_cookie_same_guest_different_cookie_different_guest(
     pool: PgPool,
   ) -> Result<(), ServerError> {
-    let server = server(pool).await?;
+    let (router, app_state) = setup_app(pool).await?;
+    let server = TestServer::builder().http_transport().build(router);
+    let connections = &app_state.video_state.connections;
     let session_a = Uuid::new_v4().to_string();
     let session_b = Uuid::new_v4().to_string();
     let headers_a = vec![cookie("session", &session_a), origin(&allowed_origin())];
     let headers_b = vec![cookie("session", &session_b), origin(&allowed_origin())];
 
-    let mut first_a = connect(&server, &headers_a).await;
-    assert_open(&mut first_a).await;
-
-    let mut second_a = connect(&server, &headers_a).await;
-    assert_closed_as_duplicate(&mut second_a).await;
-
-    let mut first_b = connect(&server, &headers_b).await;
-    assert_open(&mut first_b).await;
+    let _first_a = connect(&server, &headers_a).await;
+    let _second_a = connect(&server, &headers_a).await;
+    let _first_b = connect(&server, &headers_b).await;
+    assert_eq!(connections.count(&guest(&session_a)), 2);
+    assert_eq!(connections.count(&guest(&session_b)), 1);
 
     Ok(())
   }
@@ -360,24 +367,14 @@ mod test_video_auth {
   async fn test_signed_in_request_with_session_cookie_is_user(
     pool: PgPool,
   ) -> Result<(), ServerError> {
-    let server = server(pool).await?;
+    let (router, app_state) = setup_app(pool.clone()).await?;
+    let server = TestServer::builder().http_transport().build(router);
+    let connections = &app_state.video_state.connections;
     let token = valid_token(&server).await;
     let session = Uuid::new_v4().to_string();
 
-    // The guest of this session holds the WebSocket ...
-    let mut guest = connect(
-      &server,
-      &vec![cookie("session", &session), origin(&allowed_origin())],
-    )
-    .await;
-    assert_open(&mut guest).await;
-
-    // ... so a second connection is only accepted if it belongs to another owner
-    let mut user = connect(&server, &vec![bearer(&token), cookie("session", &session)]).await;
-    assert_open(&mut user).await;
-
-    // The same user through the cookie is the owner that is already connected
-    let mut same_user = connect(
+    let _header = connect(&server, &vec![bearer(&token), cookie("session", &session)]).await;
+    let _cookie = connect(
       &server,
       &vec![
         (
@@ -388,7 +385,9 @@ mod test_video_auth {
       ],
     )
     .await;
-    assert_closed_as_duplicate(&mut same_user).await;
+
+    assert_eq!(connections.count(&user(&pool, FIRST_EMAIL).await), 2);
+    assert_eq!(connections.count(&guest(&session)), 0);
 
     Ok(())
   }
@@ -430,7 +429,6 @@ mod test_video_auth {
       .await;
       assert_passed(Target::Post, &post, case);
 
-      // The WebSocket closes at the end of the iteration, so both cookies can hold one
       let mut ws = connect(&server, &vec![cookie.clone(), origin(&allowed_origin())]).await;
       assert_open(&mut ws).await;
     }

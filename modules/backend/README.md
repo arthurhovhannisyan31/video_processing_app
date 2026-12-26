@@ -36,9 +36,11 @@ src/
 │       ├── inspect/          # ffprobe integration: read upload, run ffprobe, map output
 │       ├── process/          # ffmpeg integration: options, build args, run ffmpeg
 │       ├── worker/           # background workers: claim, process, recover and requeue jobs
-│       ├── progress.rs       # how workers report progress (WebSocket today)
+│       ├── progress.rs       # job updates and the interface to report them
+│       ├── connections.rs    # open WebSockets per owner, sends them job updates
+│       ├── websocket.rs      # serves one WebSocket: updates, pings, closing
 │       ├── cache.rs          # in-memory inspection cache (1h TTL, 10min idle)
-│       ├── service.rs        # inspection + WebSocket handling
+│       ├── service.rs        # inspection
 │       └── routes.rs         # /video/inspect, /video/jobs, /video/ws (WebSocket)
 ├── bin/openapi_generator.rs  # standalone bin that writes openapi.json
 ├── router.rs                 # route path constants + router assembly
@@ -74,7 +76,7 @@ All routes are nested under `/api`.
 | GET    | `/video/jobs/{id}`      | A job with its files and inspection data                                    |
 | GET    | `/video/jobs/{id}/logs` | Steps of a job, oldest first                                                |
 | GET    | `/video/jobs/{id}/files/{kind}` | Content of the `source` or `output` file, with ranges; `?download=true` |
-| GET/WS | `/video/ws`             | WebSocket for live job progress (`VideoStateProgress` messages)             |
+| GET/WS | `/video/ws`             | WebSocket for live job progress (`JobUpdate` messages)                      |
 
 Notes:
 
@@ -92,8 +94,13 @@ Notes:
     requests are exempt.
   - the backend only reads `access_token`; setting it is the frontend's job. Auth and system routes stay public.
   - the session id never appears in logs: logs carry the owner (`guest`, or `user <id>`).
-- The owner links an inspection, a processing job and the WebSocket that receives its progress. Only one WebSocket
-  per owner is allowed.
+- `/video/ws` sends every open connection of an owner (up to 10; one more is closed with code `1008`) the updates of all
+  their jobs: `{ "job_id", "status", "progress", "error" }`, with `progress` from 0 to 1. There is one message for each
+  status change from `queued` onwards, sent after it is saved, so the output can be downloaded as soon as `done` arrives.
+  While `ffmpeg` runs there are about two more per second and job.
+  - Messages aren't replayed. After connecting or reconnecting, clients read the jobs from the API.
+  - Progress messages may be dropped for a slow connection. One that can't even take a status is closed with code `1013`.
+  - The server pings every 30 seconds and removes connections that don't answer.
 - `/video/inspect` checks the owner has space left (else `409` and no job), creates a job in `inspecting`, reads the
   upload, runs `ffprobe`, stores the file through `FileService` with the inspection data as its `meta`, and moves the
   job to `ready`. It returns the inspection data plus `job_id` and `file_id`. Logs: `inspection/start`,

@@ -189,4 +189,4 @@ clients.
 - Document error statuses in `#[utoipa::path]` `responses(...)` with `body = ErrorBody`, then
   regenerate the OpenAPI spec and frontend client.
 - Errors that cannot be returned (spawned tasks such as `forgot_password`, the WebSocket loop in
-  `features/video/service.rs`) are logged with `tracing::error!` / `warn!`.
+  `features/video/websocket.rs`) are logged with `tracing::error!` / `warn!`.
