@@ -1,13 +1,16 @@
 use std::ops::Range;
 use std::path::Path;
+use std::slice;
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use futures_util::{StreamExt, TryStreamExt};
 use tracing::{error, warn};
 
 use crate::core::app_config::QuotaConfig;
 use crate::core::error::{DomainError, ServerError};
 use crate::core::storage::{FileStorage, ObjectReader, StorageError};
+use crate::features::files::constants::{OBJECTS_ROOT, ORPHAN_BATCH_SIZE};
 use crate::features::files::model::{FileKind, NewStoredFile, StoredFile, object_prefix};
 use crate::features::files::range::ByteRange;
 use crate::features::files::repository::FileRepository;
@@ -191,6 +194,58 @@ impl FileService {
         warn!(%job_id, error = %err, "Failed to delete object of a deleted job");
       }
     }
+  }
+
+  /// Removes reservations made before `before` whose upload never finished
+  pub async fn release_stale_reservations(
+    &self,
+    before: DateTime<Utc>,
+  ) -> Result<usize, DomainError> {
+    self.files.delete_stale_reservations(before).await
+  }
+
+  /// Deletes objects stored before `before` that belong to no file, or to an expired one. Returns
+  /// their number. Stops when storage is unavailable; a single object that can't be deleted is only
+  /// logged
+  pub async fn delete_orphaned_objects(&self, before: DateTime<Utc>) -> Result<usize, ServerError> {
+    let keys: Vec<String> = self
+      .storage
+      .list(Some(OBJECTS_ROOT))
+      .await?
+      .into_iter()
+      .filter(|object| object.last_modified < before)
+      .map(|object| object.key)
+      .collect();
+
+    let mut deleted = 0;
+    for batch in keys.chunks(ORPHAN_BATCH_SIZE) {
+      for key in self.files.find_orphaned(batch).await? {
+        // Asked again right before: a retried job stores its new output under the same key
+        if self
+          .files
+          .find_orphaned(slice::from_ref(&key))
+          .await?
+          .is_empty()
+        {
+          continue;
+        }
+        match self.storage.delete(&key).await {
+          Ok(()) => deleted += 1,
+          Err(err @ StorageError::Unavailable(_)) => return Err(err.into()),
+          Err(err) => warn!(error = %err, "Failed to delete orphaned object"),
+        }
+      }
+    }
+
+    Ok(deleted)
+  }
+
+  /// Aborts uploads to storage that started before `before` and never finished
+  pub async fn abort_unfinished_uploads(
+    &self,
+    before: DateTime<Utc>,
+  ) -> Result<usize, StorageError> {
+    self.storage.abort_unfinished_uploads(before).await
   }
 
   async fn store_reserved(

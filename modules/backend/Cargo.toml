@@ -49,6 +49,8 @@ sha2 = "0.11.1"
 base64 = "0.23.1"
 bytes = "1"
 object_store = { version = "0.14.3", default-features = false, features = ["aws-base", "reqwest", "ring"] }
+# Same version as in `object_store`
+quick-xml = { version = "0.42", features = ["serialize"] }
 
 [dev-dependencies]
 axum-extra = "0.12.6"

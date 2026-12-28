@@ -55,6 +55,25 @@ pub trait JobRepository: Send + Sync {
   ) -> Result<Vec<JobLog>, DomainError>;
   /// Deletes the job with its files and logs. Returns `false` if there was nothing to delete.
   async fn delete(&self, owner: &Owner, id: JobId) -> Result<bool, DomainError>;
+  /// Moves up to `limit` user jobs in `ready`, `done` or `error`, last changed before `before`, to
+  /// `expired` and marks their files as deleted. Returns the number of jobs. Skips jobs that are
+  /// locked, for example because they are being queued
+  async fn expire_user_jobs(&self, before: DateTime<Utc>, limit: i64)
+  -> Result<usize, DomainError>;
+  /// Deletes guest jobs, with their files and logs, chosen like in `expire_user_jobs`
+  async fn delete_guest_jobs(
+    &self,
+    before: DateTime<Utc>,
+    limit: i64,
+  ) -> Result<usize, DomainError>;
+  /// Moves up to `limit` jobs that have been in `inspecting` since before `before` to `error`, and
+  /// logs the step they stopped at with `message`. Returns their number
+  async fn fail_abandoned(
+    &self,
+    before: DateTime<Utc>,
+    limit: i64,
+    message: &str,
+  ) -> Result<usize, DomainError>;
 }
 
 struct JobRow {
@@ -477,6 +496,113 @@ impl JobRepository for PostgresJobRepository {
     .inspect_err(|err| error!(job_id = %id, error = %err, "Failed to delete job"))?;
 
     Ok(deleted.is_some())
+  }
+
+  async fn expire_user_jobs(
+    &self,
+    before: DateTime<Utc>,
+    limit: i64,
+  ) -> Result<usize, DomainError> {
+    // `ARRAY` makes Postgres run the locking subquery once, otherwise it could exceed the limit
+    let expired = sqlx::query_scalar!(
+      r#"
+        WITH expired AS (
+          UPDATE jobs
+          SET status = 'expired', error = NULL, updated_at = NOW()
+          WHERE id = ANY(ARRAY(
+            SELECT id FROM jobs
+            WHERE user_id IS NOT NULL AND status IN ('ready', 'done', 'error') AND updated_at < $1
+            ORDER BY updated_at
+            LIMIT $2
+            FOR UPDATE SKIP LOCKED
+          ))
+          RETURNING id
+        ), deleted_files AS (
+          UPDATE files
+          SET deleted_at = NOW()
+          FROM expired
+          WHERE files.job_id = expired.id AND files.deleted_at IS NULL
+        )
+        SELECT id as "id: JobId" FROM expired
+      "#,
+      before,
+      limit,
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(error = %err, "Failed to expire user jobs"))?;
+
+    Ok(expired.len())
+  }
+
+  async fn delete_guest_jobs(
+    &self,
+    before: DateTime<Utc>,
+    limit: i64,
+  ) -> Result<usize, DomainError> {
+    let deleted = sqlx::query_scalar!(
+      r#"
+        DELETE FROM jobs
+        WHERE id = ANY(ARRAY(
+          SELECT id FROM jobs
+          WHERE guest_session_id IS NOT NULL AND status IN ('ready', 'done', 'error')
+            AND updated_at < $1
+          ORDER BY updated_at
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED
+        ))
+        RETURNING id as "id: JobId"
+      "#,
+      before,
+      limit,
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(error = %err, "Failed to delete old guest jobs"))?;
+
+    Ok(deleted.len())
+  }
+
+  async fn fail_abandoned(
+    &self,
+    before: DateTime<Utc>,
+    limit: i64,
+    message: &str,
+  ) -> Result<usize, DomainError> {
+    // The last log is the start of the step that never finished
+    let failed = sqlx::query_scalar!(
+      r#"
+        WITH failed AS (
+          UPDATE jobs
+          SET status = 'error', error = $3, updated_at = NOW()
+          WHERE id = ANY(ARRAY(
+            SELECT id FROM jobs
+            WHERE status = 'inspecting' AND updated_at < $1
+            ORDER BY updated_at
+            LIMIT $2
+            FOR UPDATE SKIP LOCKED
+          ))
+          RETURNING id
+        )
+        INSERT INTO job_logs (job_id, type, progress, details)
+        SELECT failed.id,
+          COALESCE(
+            (SELECT type FROM job_logs WHERE job_id = failed.id ORDER BY id DESC LIMIT 1),
+            'inspection'
+          ),
+          'error', $3
+        FROM failed
+        RETURNING job_id as "job_id: JobId"
+      "#,
+      before,
+      limit,
+      message,
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(error = %err, "Failed to fail abandoned uploads"))?;
+
+    Ok(failed.len())
   }
 }
 

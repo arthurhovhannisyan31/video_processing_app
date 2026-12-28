@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH failed AS (\n          UPDATE jobs\n          SET status = 'error', error = $3, updated_at = NOW()\n          WHERE id = ANY(ARRAY(\n            SELECT id FROM jobs\n            WHERE status = 'inspecting' AND updated_at < $1\n            ORDER BY updated_at\n            LIMIT $2\n            FOR UPDATE SKIP LOCKED\n          ))\n          RETURNING id\n        )\n        INSERT INTO job_logs (job_id, type, progress, details)\n        SELECT failed.id,\n          COALESCE(\n            (SELECT type FROM job_logs WHERE job_id = failed.id ORDER BY id DESC LIMIT 1),\n            'inspection'\n          ),\n          'error', $3\n        FROM failed\n        RETURNING job_id as \"job_id: JobId\"\n      ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "job_id: JobId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "job_logs",
+            "name": "job_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7433a2aeb9c0706ca2a871366973913d2cc67d3075d29b8989296d9d6282c734"
+}

@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::core::app_config::QuotaConfig;
 use crate::core::error::DomainError;
 use crate::features::files::constants::FILES_JOB_KIND_CONSTRAINT;
-use crate::features::files::model::{FileId, FileKind, NewStoredFile, StoredFile};
+use crate::features::files::model::{FileId, FileKind, NewStoredFile, StoredFile, object_job_id};
 use crate::features::jobs::locks::{lock_guest_total, lock_owner};
 use crate::features::jobs::model::{JobId, Owner};
 
@@ -36,6 +36,12 @@ pub trait FileRepository: Send + Sync {
   ) -> Result<Vec<StoredFile>, DomainError>;
   /// Removes a row, for example a reservation whose upload failed
   async fn delete(&self, id: FileId) -> Result<bool, DomainError>;
+  /// Removes reservations made before `before`, unless their job is being processed. Returns their
+  /// number
+  async fn delete_stale_reservations(&self, before: DateTime<Utc>) -> Result<usize, DomainError>;
+  /// Those of the object keys that no file uses: there is no row, or it is marked as deleted. Leaves
+  /// out keys of active jobs, which may be about to store an object there
+  async fn find_orphaned(&self, keys: &[String]) -> Result<Vec<String>, DomainError>;
 }
 
 struct FileRow {
@@ -217,6 +223,52 @@ impl FileRepository for PostgresFileRepository {
     .inspect_err(|err| error!(file_id = %id, error = %err, "Failed to delete file"))?;
 
     Ok(deleted.is_some())
+  }
+
+  async fn delete_stale_reservations(&self, before: DateTime<Utc>) -> Result<usize, DomainError> {
+    let deleted = sqlx::query_scalar!(
+      r#"
+        DELETE FROM files
+        USING jobs
+        WHERE jobs.id = files.job_id AND files.stored_at IS NULL AND files.created_at < $1
+          AND jobs.status <> 'processing'
+        RETURNING files.id as "id: FileId"
+      "#,
+      before,
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(error = %err, "Failed to delete stale reservations"))?;
+
+    Ok(deleted.len())
+  }
+
+  async fn find_orphaned(&self, keys: &[String]) -> Result<Vec<String>, DomainError> {
+    let job_ids: Vec<Option<Uuid>> = keys
+      .iter()
+      .map(|key| object_job_id(key).map(|id| id.0))
+      .collect();
+
+    let orphaned = sqlx::query_scalar!(
+      r#"
+        SELECT object.key as "key!"
+        FROM UNNEST($1::text[], $2::uuid[]) AS object (key, job_id)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM files WHERE files.path = object.key AND files.deleted_at IS NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM jobs
+            WHERE jobs.id = object.job_id AND jobs.status IN ('inspecting', 'queued', 'processing')
+          )
+      "#,
+      keys,
+      &job_ids as _,
+    )
+    .fetch_all(&self.pool)
+    .await
+    .inspect_err(|err| error!(error = %err, "Failed to find orphaned objects"))?;
+
+    Ok(orphaned)
   }
 }
 

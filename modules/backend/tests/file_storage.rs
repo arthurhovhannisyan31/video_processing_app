@@ -5,14 +5,16 @@ mod test_file_storage {
   use std::io;
   use std::path::PathBuf;
   use std::pin::Pin;
+  use std::sync::Arc;
   use std::task::{Context, Poll};
 
   use axum::Router;
-  use axum::http::{Method, StatusCode, header};
+  use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
   use axum::response::IntoResponse;
   use axum::routing::any;
   use chrono::{Duration, Utc};
   use futures_util::TryStreamExt;
+  use parking_lot::Mutex;
   use tempfile::TempDir;
   use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
   use tokio::net::TcpListener;
@@ -387,6 +389,93 @@ mod test_file_storage {
     match ApplicationError::from(ServerError::from(StorageError::NotFound(KEY.into()))) {
       ApplicationError::NotFound(message) => assert!(!message.contains(KEY)),
       other => panic!("unexpected {other:?}"),
+    }
+  }
+
+  /// Garage with unfinished uploads, given as (id, age in minutes). It lists `page_size` at a time
+  async fn garage_with_uploads(uploads: Vec<(&'static str, i64)>, page_size: usize) -> String {
+    let uploads = Arc::new(Mutex::new(uploads));
+    let handler = move |method: Method, uri: Uri, headers: HeaderMap| {
+      let uploads = uploads.clone();
+      async move {
+        assert!(headers.contains_key(header::AUTHORIZATION));
+        let mut uploads = uploads.lock();
+        let query = uri.query().unwrap_or_default();
+        if method == Method::DELETE {
+          let id = query.strip_prefix("uploadId=").unwrap();
+          // Finished between the listing and the abort
+          if id == "finished" {
+            return (StatusCode::NOT_FOUND, String::new());
+          }
+          uploads.retain(|(upload, _)| *upload != id);
+          return (StatusCode::NO_CONTENT, String::new());
+        }
+
+        assert_eq!((uri.path(), query), ("/videos", "uploads="));
+        let listed: String = uploads
+          .iter()
+          .take(page_size)
+          .map(|(id, age)| {
+            let initiated = (Utc::now() - Duration::minutes(*age)).to_rfc3339();
+            format!(
+              "<Upload><Key>{KEY}</Key><UploadId>{id}</UploadId><Initiated>{initiated}</Initiated>\
+               <StorageClass>STANDARD</StorageClass></Upload>"
+            )
+          })
+          .collect();
+        let is_truncated = uploads.len() > page_size;
+        let body = format!(
+          "<ListMultipartUploadsResult><Bucket>videos</Bucket>\
+           <IsTruncated>{is_truncated}</IsTruncated>{listed}</ListMultipartUploadsResult>"
+        );
+
+        (StatusCode::OK, body)
+      }
+    };
+
+    serve(Router::new().fallback(any(handler))).await
+  }
+
+  #[tokio::test]
+  async fn test_abort_unfinished_uploads() {
+    let uploads = vec![
+      ("a", 61),
+      ("young", 59),
+      ("b", 600),
+      ("finished", 61),
+      ("c", 61),
+    ];
+    let url = garage_with_uploads(uploads, 3).await;
+    let storage = ObjectFileStorage::s3(&s3_config(&url)).unwrap();
+    let hour_ago = Utc::now() - Duration::hours(1);
+
+    assert_eq!(storage.abort_unfinished_uploads(hour_ago).await.unwrap(), 3);
+    assert_eq!(storage.abort_unfinished_uploads(hour_ago).await.unwrap(), 0);
+  }
+
+  #[tokio::test]
+  async fn test_abort_unfinished_uploads_reports_errors() {
+    // Nothing listens on port 9 locally, so the connection is refused
+    let storage = ObjectFileStorage::s3(&s3_config("http://127.0.0.1:9")).unwrap();
+    let err = storage
+      .abort_unfinished_uploads(Utc::now())
+      .await
+      .unwrap_err();
+    assert!(matches!(err, StorageError::Unavailable(_)), "{err:?}");
+    assert_no_credentials(&format!("{err:?}"));
+
+    for (status, is_unavailable) in [
+      (StatusCode::SERVICE_UNAVAILABLE, true),
+      (StatusCode::FORBIDDEN, false),
+    ] {
+      let url = serve(Router::new().fallback(any(move || async move { status }))).await;
+      let storage = ObjectFileStorage::s3(&s3_config(&url)).unwrap();
+      let err = storage
+        .abort_unfinished_uploads(Utc::now())
+        .await
+        .unwrap_err();
+      let matched = matches!(err, StorageError::Unavailable(_));
+      assert_eq!(matched, is_unavailable, "{err:?}");
     }
   }
 }

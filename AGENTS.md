@@ -88,6 +88,9 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
 - Deleting a job (`JobService::delete`): rows first, then `RunningJobs::cancel` (`features/jobs/running.rs`), then the
   objects under `jobs/{id}/`. Keep this order: a cancelled job that still has its row goes back to the queue. Code that
   stores a file must discard it when its row is gone.
+- Cleanup (`features/jobs/cleanup.rs`) runs at startup and then periodically. It only changes rows; the objects of expired
+  and deleted jobs are removed by the step for orphaned objects, which skips active jobs. `CleanupService::run` takes the
+  current time, so tests pass a later one instead of waiting.
 - Job read routes (`GET /video/jobs`, `/{id}`, `/{id}/logs`) and `DELETE /video/jobs/{id}` live in
   `features/jobs`, with their own router so that they aren't rate limited. DTOs never include `files.path` or the guest session id; another owner's job is a 404.
 - File content (`GET /video/jobs/{id}/files/{kind}`) is served by `features/files/routes.rs` through `FileService::open`,

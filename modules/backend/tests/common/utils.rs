@@ -21,6 +21,7 @@ use video_processing_server::features::auth::state::AuthState;
 use video_processing_server::features::files::repository::PostgresFileRepository;
 use video_processing_server::features::files::service::FileService;
 use video_processing_server::features::files::state::FileState;
+use video_processing_server::features::jobs::cleanup::CleanupService;
 use video_processing_server::features::jobs::model::Owner;
 use video_processing_server::features::jobs::repository::PostgresJobRepository;
 use video_processing_server::features::jobs::service::JobService;
@@ -127,6 +128,12 @@ async fn build_test_app(
     app_config.guest_retention,
   );
   let video_service = VideoService::new(jobs_repo.clone(), file_service.clone());
+  let cleanup = Arc::new(CleanupService::new(
+    jobs_repo.clone(),
+    file_service.clone(),
+    app_config.storage_retention,
+    app_config.guest_retention,
+  ));
   // Not started: tests run it on demand, or build their own with `common/workers.rs`
   let job_worker = Arc::new(JobWorker::new(
     jobs_repo,
@@ -147,7 +154,10 @@ async fn build_test_app(
       connections,
     }),
     file_state: Arc::new(FileState { file_service }),
-    job_state: Arc::new(JobState { job_service }),
+    job_state: Arc::new(JobState {
+      job_service,
+      cleanup,
+    }),
     app_config: Arc::new(app_config),
     system_state: Arc::new(SystemState {
       db_pool: pool,

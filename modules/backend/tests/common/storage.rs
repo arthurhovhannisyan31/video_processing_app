@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use video_processing_server::core::storage::{
   FileStorage, ObjectFileStorage, ObjectInfo, ObjectReader, StorageError,
@@ -102,6 +103,10 @@ impl FileStorage for StubStorage {
 
   async fn list(&self, prefix: Option<&str>) -> Result<Vec<ObjectInfo>, StorageError> {
     self.inner.list(prefix).await
+  }
+
+  async fn abort_unfinished_uploads(&self, before: DateTime<Utc>) -> Result<usize, StorageError> {
+    self.inner.abort_unfinished_uploads(before).await
   }
 
   async fn check(&self) -> Result<(), StorageError> {
