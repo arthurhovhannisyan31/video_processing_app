@@ -16,10 +16,15 @@ use crate::features::auth::constants::{
 use crate::features::files::constants::{
   STORAGE_GUEST_LIMIT_BYTES, STORAGE_GUEST_TOTAL_LIMIT_BYTES, STORAGE_USER_LIMIT_BYTES,
 };
+use crate::features::jobs::constants::{STORAGE_CLEANUP_INTERVAL_SEC, STORAGE_RETENTION_DAYS};
 use crate::features::video::constants::{
   GUEST_RETENTION_HOURS, VIDEO_INSPECT_TIMEOUT, VIDEO_MAX_BODY_SIZE, VIDEO_MAX_CONCURRENT_JOBS,
   VIDEO_PROCESS_TIMEOUT, VIDEO_RATE_LIMIT_PERIOD, VIDEO_RATE_LIMIT_SIZE,
 };
+
+const HOUR: Duration = Duration::from_secs(3600);
+/// Longest configurable period, 100 years; dates further away may not fit the types they are kept in
+const MAX_PERIOD: Duration = Duration::from_secs(100 * 365 * 24 * 3600);
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct AppConfig {
@@ -35,7 +40,11 @@ pub struct AppConfig {
   pub smtp: SmtpConfig,
   pub frontend_url: String,
   pub password_reset_ttl: Duration,
+  /// How long guest sessions and guest jobs are kept
   pub guest_retention: Duration,
+  /// Age at which jobs of users expire
+  pub storage_retention: Duration,
+  pub cleanup_interval: Duration,
   pub storage: StorageConfig,
   pub quota: QuotaConfig,
 }
@@ -94,19 +103,18 @@ impl AppConfig {
     let password_reset_ttl = env::var("BACKEND_PASSWORD_RESET_TTL_MIN")
       .unwrap_or(PASSWORD_RESET_TTL_MIN.to_string())
       .parse::<u64>()?;
-    let guest_retention_hours = env::var("BACKEND_GUEST_RETENTION_HOURS")
-      .unwrap_or(GUEST_RETENTION_HOURS.to_string())
-      .parse::<u64>()
-      .map_err(|e| {
-        StartupError::VarError(format!(
-          "Invalid BACKEND_GUEST_RETENTION_HOURS variable: {e}"
-        ))
-      })?;
-    if guest_retention_hours == 0 {
-      Err(StartupError::VarError(
-        "BACKEND_GUEST_RETENTION_HOURS must be > 0".to_string(),
-      ))?;
-    }
+    let period = |name: &str, default, unit| parse_period(name, env::var(name).ok(), default, unit);
+    let guest_retention = period("BACKEND_GUEST_RETENTION_HOURS", GUEST_RETENTION_HOURS, HOUR)?;
+    let storage_retention = period(
+      "BACKEND_STORAGE_RETENTION_DAYS",
+      STORAGE_RETENTION_DAYS,
+      24 * HOUR,
+    )?;
+    let cleanup_interval = period(
+      "BACKEND_STORAGE_CLEANUP_INTERVAL_SEC",
+      STORAGE_CLEANUP_INTERVAL_SEC,
+      Duration::from_secs(1),
+    )?;
 
     Ok(Self {
       socket_addr,
@@ -121,7 +129,9 @@ impl AppConfig {
       video,
       frontend_url,
       password_reset_ttl: Duration::from_secs(password_reset_ttl * 60),
-      guest_retention: Duration::from_secs(guest_retention_hours * 3600),
+      guest_retention,
+      storage_retention,
+      cleanup_interval,
       storage,
       quota,
     })
@@ -265,6 +275,32 @@ fn parse_limit(name: &str, value: Option<String>, default: i64) -> Result<i64, S
   Ok(limit)
 }
 
+/// A number of `unit`s. An empty value counts as unset, like in `parse_limit`
+fn parse_period(
+  name: &str,
+  value: Option<String>,
+  default: u64,
+  unit: Duration,
+) -> Result<Duration, ServerError> {
+  let count = match value.filter(|s| !s.is_empty()) {
+    Some(value) => value
+      .parse::<u64>()
+      .map_err(|e| StartupError::VarError(format!("Invalid {name} variable: {e}")))?,
+    None => default,
+  };
+  if count == 0 {
+    Err(StartupError::VarError(format!("{name} must be > 0")))?;
+  }
+
+  let period = count
+    .checked_mul(unit.as_secs())
+    .map(Duration::from_secs)
+    .filter(|period| *period <= MAX_PERIOD)
+    .ok_or_else(|| StartupError::VarError(format!("{name} must not exceed 100 years")))?;
+
+  Ok(period)
+}
+
 /// A variable that must be set and not empty. The error names the variable, never its value
 fn required_env(name: &str) -> Result<String, ServerError> {
   env::var(name)
@@ -362,6 +398,19 @@ mod tests {
     for value in ["abc", "1.5", "100MB", "0", "-1", "9223372036854775808"] {
       let err = parse_limit("LIMIT", Some(value.into()), 5).unwrap_err();
       assert!(err.to_string().contains("LIMIT"), "{value}: {err}");
+    }
+  }
+
+  #[test]
+  fn period_is_a_number_of_units() {
+    let parse = |value: &str| parse_period("PERIOD", Some(value.into()), 5, HOUR);
+
+    assert_eq!(parse_period("PERIOD", None, 5, HOUR).unwrap(), 5 * HOUR);
+    assert_eq!(parse("").unwrap(), 5 * HOUR);
+    assert_eq!(parse("7").unwrap(), 7 * HOUR);
+    for value in ["abc", "1.5", "0", "-1", "876001", "18446744073709551615"] {
+      let err = parse(value).unwrap_err();
+      assert!(err.to_string().contains("PERIOD"), "{value}: {err}");
     }
   }
 

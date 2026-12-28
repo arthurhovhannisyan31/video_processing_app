@@ -30,7 +30,7 @@ src/
 ├── features/
 │   ├── auth/                 # register/login, password forgot/reset, user model & repository, JWT + owner middleware
 │   ├── files/                # quotas, storing files, preview and download
-│   ├── jobs/                 # job model & repository, list/details/logs endpoints, queueing
+│   ├── jobs/                 # job model & repository, list/details/logs endpoints, queueing, cleanup
 │   ├── system/               # health, readiness, openapi endpoints
 │   └── video/                # video feature
 │       ├── inspect/          # ffprobe integration: read upload, run ffprobe, map output
@@ -130,8 +130,10 @@ Notes:
   reason that is safe to show (timeout, `ffmpeg` error, missing source, no space left, storage unavailable).
 - `DELETE /video/jobs/{id}` works in every status and returns `204`; an unknown job, another owner's job and a second
   delete give `404`. The rows go first, which frees the space at once, then a running `ffmpeg` is stopped, then the
-  objects are deleted. An object that can't be deleted is only logged and stays in storage. An upload or worker that
+  objects are deleted. An object that can't be deleted is only logged and left to the cleanup. An upload or worker that
   finishes after the deletion discards its result. Open WebSockets aren't told about deletions.
+- A cleanup task (`features/jobs/cleanup.rs`) runs at startup and then periodically, see [Cleanup](#cleanup). Expired jobs
+  stay listed as `expired` and their files give `410`; old guest jobs disappear. Open WebSockets aren't told about it.
 - On SIGTERM or SIGINT the server accepts no more requests, gives open ones 5 seconds, stops `ffmpeg` and requeues the
   running jobs; it exits within 8 seconds, below Docker's default of 10. Jobs left in `processing` by a crash are requeued
   at the next start. A job interrupted in its third attempt ends in `error`. This assumes a single backend instance.
@@ -167,7 +169,9 @@ Key variables:
 | `BACKEND_DB_MAX_CONNECTIONS`                                            | DB pool size (default 10)                                               |
 | `BACKEND_JWT_SECRET`                                                    | JWT signing secret                                                      |
 | `BACKEND_CORS_ORIGINS`                                                  | allowed origins, comma-separated (CORS and Origin check)                |
-| `BACKEND_GUEST_RETENTION_HOURS`                                         | guest session cookie lifetime in hours, renewed on use (default 24)     |
+| `BACKEND_GUEST_RETENTION_HOURS`                                         | hours guest sessions (renewed on use) and guest jobs are kept (default 24) |
+| `BACKEND_STORAGE_RETENTION_DAYS`                                        | days after which jobs of users expire (default 30)                      |
+| `BACKEND_STORAGE_CLEANUP_INTERVAL_SEC`                                  | seconds between two cleanup runs (default 3600)                         |
 | `BACKEND_VIDEO_MAX_BODY_SIZE`                                           | max multipart upload size in bytes (default 5 MB)                       |
 | `BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC` / `BACKEND_VIDEO_RATE_LIMIT_SIZE` | video rate limiter period/burst, production only (default 60 / 100)     |
 | `BACKEND_VIDEO_INSPECT_TIMEOUT` / `BACKEND_VIDEO_PROCESS_TIMEOUT`       | `ffprobe`/`ffmpeg` timeouts in seconds (default 20 / 300)               |
@@ -217,6 +221,25 @@ held during the upload.
 | all guests together                                       | 409      | sign in or try again later             |
 | everything, `STORAGE_TOTAL_LIMIT_BYTES` (Garage enforces) | 507      | try again later, not the user's fault  |
 
+#### Cleanup
+
+`CleanupService` (`src/features/jobs/cleanup.rs`) runs at startup and then every
+`BACKEND_STORAGE_CLEANUP_INTERVAL_SEC`. Each run logs a summary (`Cleanup finished`). A step that fails is logged and
+doesn't stop the others; the next run does its work.
+
+| Step | What | Age |
+|---|---|---|
+| Expire user jobs | `ready`, `done` and `error` become `expired`; the job, its logs and metadata stay | `BACKEND_STORAGE_RETENTION_DAYS` since the last status change |
+| Delete guest jobs | the same statuses, with files and logs | `BACKEND_GUEST_RETENTION_HOURS` since the last status change |
+| Fail abandoned uploads | `inspecting` becomes `error`, for example after a client disconnected | 15 minutes |
+| Release reservations | never confirmed, and the job isn't `processing` | 15 minutes |
+| Delete orphaned objects | under `jobs/`, without a file row or with a deleted one, unless the job is active | 1 hour |
+| Abort unfinished uploads | multipart uploads a killed server left behind | 1 hour |
+
+The first two steps free the quota at once; the step for orphaned objects then removes the objects of these jobs, in
+the same run if storage is available. Queued and processing jobs never expire. `object_store` can't list multipart
+uploads, so `src/core/multipart_uploads.rs` sends that request itself.
+
 #### Garage
 
 Both compose files run a single [Garage](https://garagehq.deuxfleurs.fr/) node configured by
@@ -245,7 +268,8 @@ docker exec app_garage /garage stats                # free disk space
 df -h /var/lib/docker
 ```
 
-1. Unfinished uploads take disk space but don't count towards the limit. Remove them with
+1. Unfinished uploads take disk space but don't count towards the limit. The cleanup removes them after an hour; to do it
+   by hand, run
    `docker exec app_garage /garage bucket cleanup-incomplete-uploads --older-than 1d videos`.
 2. Delete files through the app, never in the volume. Disk space is freed some minutes after the objects are deleted.
 3. Or raise `STORAGE_TOTAL_LIMIT_BYTES` (GitHub variable in production) and redeploy. Check free disk first: Postgres uses

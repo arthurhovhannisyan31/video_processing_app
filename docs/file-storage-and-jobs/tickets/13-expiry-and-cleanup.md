@@ -19,13 +19,13 @@ Old files are removed automatically, and storage and database stay in step.
 
 ## Acceptance criteria
 
-- [ ] Queued and processing jobs never expire
-- [ ] Expired user jobs stay listed; their files return 410 and no longer count towards the quota
-- [ ] Old guest jobs disappear completely and free the guest total
-- [ ] A job queued for retry at the same moment is either expired or queued, never both
-- [ ] Objects and reservations of uploads in progress aren't touched
-- [ ] If Garage is down, the task logs an error and tries again next time
-- [ ] Running it twice changes nothing the second time
+- [x] Queued and processing jobs never expire
+- [x] Expired user jobs stay listed; their files return 410 and no longer count towards the quota
+- [x] Old guest jobs disappear completely and free the guest total
+- [x] A job queued for retry at the same moment is either expired or queued, never both
+- [x] Objects and reservations of uploads in progress aren't touched
+- [x] If Garage is down, the task logs an error and tries again next time
+- [x] Running it twice changes nothing the second time
 
 ## Tests
 

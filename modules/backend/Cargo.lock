@@ -5292,6 +5292,7 @@ dependencies = [
  "object_store",
  "parking_lot 0.13.0",
  "proptest",
+ "quick-xml",
  "sentry",
  "serde",
  "serde_json",

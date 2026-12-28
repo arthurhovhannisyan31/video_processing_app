@@ -14,6 +14,7 @@ use crate::features::auth::state::AuthState;
 use crate::features::files::repository::PostgresFileRepository;
 use crate::features::files::service::FileService;
 use crate::features::files::state::FileState;
+use crate::features::jobs::cleanup::CleanupService;
 use crate::features::jobs::repository::PostgresJobRepository;
 use crate::features::jobs::service::JobService;
 use crate::features::jobs::state::JobState;
@@ -65,6 +66,12 @@ impl AppState {
       app_config.guest_retention,
     );
     let video_service = VideoService::new(jobs_repo.clone(), file_service.clone());
+    let cleanup = Arc::new(CleanupService::new(
+      jobs_repo.clone(),
+      file_service.clone(),
+      app_config.storage_retention,
+      app_config.guest_retention,
+    ));
     let job_worker = Arc::new(JobWorker::new(
       jobs_repo,
       file_service.clone(),
@@ -85,7 +92,10 @@ impl AppState {
         connections,
       }),
       file_state: Arc::new(FileState { file_service }),
-      job_state: Arc::new(JobState { job_service }),
+      job_state: Arc::new(JobState {
+        job_service,
+        cleanup,
+      }),
       app_config: Arc::new(app_config),
       system_state: Arc::new(SystemState {
         db_pool: pool,

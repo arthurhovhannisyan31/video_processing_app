@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH expired AS (\n          UPDATE jobs\n          SET status = 'expired', error = NULL, updated_at = NOW()\n          WHERE id = ANY(ARRAY(\n            SELECT id FROM jobs\n            WHERE user_id IS NOT NULL AND status IN ('ready', 'done', 'error') AND updated_at < $1\n            ORDER BY updated_at\n            LIMIT $2\n            FOR UPDATE SKIP LOCKED\n          ))\n          RETURNING id\n        ), deleted_files AS (\n          UPDATE files\n          SET deleted_at = NOW()\n          FROM expired\n          WHERE files.job_id = expired.id AND files.deleted_at IS NULL\n        )\n        SELECT id as \"id: JobId\" FROM expired\n      ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: JobId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8d86508cd4aff98f6176567bb9c0cbeaa17a4763a898e02b1d18f2286ba7face"
+}

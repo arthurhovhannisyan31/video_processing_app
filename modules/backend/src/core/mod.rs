@@ -8,6 +8,7 @@ pub mod governor;
 pub mod hash;
 pub mod jwt;
 pub mod logging;
+pub mod multipart_uploads;
 pub mod openapi;
 pub mod session;
 pub mod storage;

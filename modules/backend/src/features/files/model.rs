@@ -6,6 +6,7 @@ use sqlx::Type;
 use uuid::Uuid;
 
 use crate::core::text_enum::text_enum;
+use crate::features::files::constants::OBJECTS_ROOT;
 use crate::features::jobs::model::{JobId, Owner};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
@@ -30,7 +31,17 @@ pub fn object_key(job_id: JobId, kind: FileKind, extension: &str) -> String {
 
 /// Everything stored for a job is under this prefix
 pub fn object_prefix(job_id: JobId) -> String {
-  format!("jobs/{job_id}")
+  format!("{OBJECTS_ROOT}/{job_id}")
+}
+
+/// The job an object belongs to; `None` for a key that `object_key` didn't make
+pub fn object_job_id(key: &str) -> Option<JobId> {
+  let (id, _) = key
+    .strip_prefix(OBJECTS_ROOT)?
+    .strip_prefix('/')?
+    .split_once('/')?;
+
+  Uuid::parse_str(id).ok().map(JobId)
 }
 
 /// A `files` row. While `stored_at` is `None` it is only a quota reservation.
@@ -67,4 +78,22 @@ pub struct NewStoredFile {
   pub mime_type: String,
   pub meta: serde_json::Value,
   pub path: String,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn job_id_is_read_from_the_key() {
+    let id = JobId(Uuid::new_v4());
+
+    assert_eq!(
+      object_job_id(&object_key(id, FileKind::Output, "mp4")),
+      Some(id)
+    );
+    for key in ["", "jobs", "jobs/1/source.mp4", "other/file.mp4"] {
+      assert_eq!(object_job_id(key), None, "{key}");
+    }
+  }
 }

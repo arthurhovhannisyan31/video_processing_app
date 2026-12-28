@@ -17,7 +17,7 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures_util::stream::{BoxStream, try_unfold};
 use futures_util::{StreamExt, TryStreamExt};
-use object_store::aws::AmazonS3Builder;
+use object_store::aws::{AmazonS3, AmazonS3Builder};
 use object_store::client::HttpError;
 use object_store::memory::InMemory;
 use object_store::path::Path as ObjectPath;
@@ -35,6 +35,7 @@ use tracing::warn;
 use crate::core::app_config::StorageConfig;
 use crate::core::app_state::AppState;
 use crate::core::error::{ServerError, StartupError};
+use crate::core::multipart_uploads::MultipartUploads;
 
 /// Local dev Garage (S3 API port), used when the variables are unset
 pub const STORAGE_DEV_ENDPOINT: &str = "http://localhost:3900";
@@ -115,6 +116,10 @@ pub trait FileStorage: Send + Sync {
   /// Objects under `prefix` (whole path segments: `jobs/1` doesn't match `jobs/12`), or all objects
   async fn list(&self, prefix: Option<&str>) -> Result<Vec<ObjectInfo>, StorageError>;
 
+  /// Aborts multipart uploads that started before `before` and never finished, for example because
+  /// the server was killed. Returns their number
+  async fn abort_unfinished_uploads(&self, before: DateTime<Utc>) -> Result<usize, StorageError>;
+
   /// Fails with `Unavailable` when storage can't be reached or doesn't answer in time
   async fn check(&self) -> Result<(), StorageError>;
 }
@@ -124,6 +129,8 @@ pub struct ObjectFileStorage {
   /// Same bucket without a request timeout, for reads; `get` limits the waits itself. The client's
   /// own read timeout doesn't fit, because it also runs while nobody asks for the next chunk
   reads: Arc<dyn ObjectStore>,
+  /// `None` in memory, where an unfinished upload is gone once it is dropped
+  uploads: Option<MultipartUploads>,
 }
 
 /// Shows only the backend and bucket, never credentials
@@ -142,16 +149,17 @@ impl ObjectFileStorage {
       .with_allow_http(config.endpoint.starts_with("http://"))
       .with_connect_timeout(CONNECT_TIMEOUT);
 
+    let limited = options.clone().with_timeout(REQUEST_TIMEOUT);
+    let store = Self::s3_store(config, limited.clone())?;
+
     Ok(Self {
-      store: Self::s3_store(config, options.clone().with_timeout(REQUEST_TIMEOUT))?,
-      reads: Self::s3_store(config, options.with_timeout_disabled())?,
+      uploads: Some(MultipartUploads::new(store.clone(), config, &limited)?),
+      store: Arc::new(store),
+      reads: Arc::new(Self::s3_store(config, options.with_timeout_disabled())?),
     })
   }
 
-  fn s3_store(
-    config: &StorageConfig,
-    options: ClientOptions,
-  ) -> Result<Arc<dyn ObjectStore>, ServerError> {
+  fn s3_store(config: &StorageConfig, options: ClientOptions) -> Result<AmazonS3, ServerError> {
     let store = AmazonS3Builder::new()
       .with_endpoint(&config.endpoint)
       .with_region(&config.region)
@@ -167,7 +175,7 @@ impl ObjectFileStorage {
       .build()
       .map_err(|e| StartupError::VarError(format!("Invalid storage configuration: {e}")))?;
 
-    Ok(Arc::new(store))
+    Ok(store)
   }
 
   /// Used by the test setup; the binary compiles its own module tree
@@ -178,6 +186,7 @@ impl ObjectFileStorage {
     Self {
       reads: store.clone(),
       store,
+      uploads: None,
     }
   }
 
@@ -370,6 +379,13 @@ impl FileStorage for ObjectFileStorage {
       .await
   }
 
+  async fn abort_unfinished_uploads(&self, before: DateTime<Utc>) -> Result<usize, StorageError> {
+    match &self.uploads {
+      Some(uploads) => uploads.abort_older_than(before).await,
+      None => Ok(0),
+    }
+  }
+
   async fn check(&self) -> Result<(), StorageError> {
     match timeout(CHECK_TIMEOUT, self.read(HEALTHCHECK_KEY)).await {
       Ok(Ok(_) | Err(StorageError::NotFound(_))) => Ok(()),
@@ -405,13 +421,13 @@ async fn write_file(file: &mut File, mut stream: ByteStream) -> Result<u64, Stor
   Ok(size)
 }
 
-fn parse_key(key: &str) -> Result<ObjectPath, StorageError> {
+pub(crate) fn parse_key(key: &str) -> Result<ObjectPath, StorageError> {
   ObjectPath::parse(key).map_err(|e| StorageError::Other(format!("Invalid key: {e}")))
 }
 
 /// Sorts an `object_store` error into the storage error kinds. Garage reports a full bucket as a 403
 /// with "Bucket size quota is reached" in the body; a 507 counts as full too
-fn map_error(key: &str, err: object_store::Error) -> StorageError {
+pub(crate) fn map_error(key: &str, err: object_store::Error) -> StorageError {
   if let object_store::Error::NotFound { .. } = err {
     return StorageError::NotFound(key.to_string());
   }

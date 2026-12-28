@@ -12,10 +12,11 @@ use video_processing_server::core::error::ServerError;
 use video_processing_server::core::governor::rate_limiters_cleanup;
 use video_processing_server::core::logging::init_logging;
 use video_processing_server::core::session::build_session_store;
+use video_processing_server::features::jobs::cleanup::start_cleanup;
 use video_processing_server::features::video::worker::pool::start_workers;
 use video_processing_server::http::init_http_server;
 
-/// How long the workers may take after the HTTP server has stopped. They are told to stop at the
+/// How long the workers and the cleanup may take after the HTTP server has stopped. They are told to stop at the
 /// same time as the server; see `REQUESTS_DRAIN_TIMEOUT` for the limit of both
 const WORKERS_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -58,6 +59,11 @@ async fn app(app_config: AppConfig) -> Result<(), ServerError> {
     app_state.app_config.video.max_concurrent_jobs,
     shutdown.clone(),
   );
+  let cleanup = start_cleanup(
+    app_state.job_state.cleanup.clone(),
+    app_state.app_config.cleanup_interval,
+    shutdown.clone(),
+  );
 
   let result = init_http_server(app_state, session_store, shutdown.clone())
     .await
@@ -67,7 +73,8 @@ async fn app(app_config: AppConfig) -> Result<(), ServerError> {
 
   // Already cancelled by a signal, but not if the server failed
   shutdown.cancel();
-  if timeout(WORKERS_STOP_TIMEOUT, workers).await.is_err() {
+  let stopped = async { tokio::join!(workers, cleanup) };
+  if timeout(WORKERS_STOP_TIMEOUT, stopped).await.is_err() {
     warn!("Workers didn't stop in time, their jobs are requeued at the next start");
   }
 
