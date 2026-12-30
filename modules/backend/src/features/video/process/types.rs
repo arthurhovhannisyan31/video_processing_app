@@ -79,12 +79,6 @@ impl ProcessingOptions {
   }
 }
 
-#[derive(Debug)]
-pub struct OutputVideoMeta {
-  pub name: String,
-  pub path: String,
-}
-
 #[derive(Debug, PartialEq)]
 pub enum Operation {
   Compress,

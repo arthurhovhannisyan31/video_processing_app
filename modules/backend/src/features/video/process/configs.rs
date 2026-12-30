@@ -1,5 +1,4 @@
 pub const OUTPUT_PATH_SUFFIX: &str = "_output";
-pub const RESPONSE_READ_BUFFER_SIZE: usize = 256 * 1024;
 
 pub mod operation {
   pub const COMPRESS: &str = "compress";

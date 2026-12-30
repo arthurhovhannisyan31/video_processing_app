@@ -6,7 +6,7 @@
   `state.rs`, `constants.rs` (only the ones needed). Register the module in `src/features/mod.rs`.
 - Route path constants go in `src/router.rs` (`routes::*`); feature routers are nested under `/api` there.
 - New feature state: add a field to `AppState` (`src/core/app_state.rs`) and wire it in `AppState::new` **and** in
-  `tests/common/utils.rs::setup_router_with_email` (it builds `AppState` by hand). Extract it in handlers with
+  `tests/common/utils.rs::build_test_app` (it builds `AppState` by hand). Extract it in handlers with
   `State<Arc<FeatureState>>` via `FromRef`.
 - `impl FromRef<AppState> for X` goes in the same file as `X` (e.g. `Arc<VideoState>` in `features/video/state.rs`,
   `Arc<dyn FileStorage>` in `core/storage.rs`), not in `core/app_state.rs`.
@@ -37,8 +37,11 @@ Read `docs/error-handling.md` before adding or changing errors. Summary:
   cleaned up (pattern: `features/video/routes.rs`, `core/governor.rs`).
 - Config comes from env through `AppConfig::from_env` (`src/core/app_config.rs`); missing vars are
   `StartupError::VarError`. Document new env vars in `modules/backend/README.md`.
-- Video: uploads go to a `TempDir`; `ffmpeg`/`ffprobe` run as child processes with timeouts; the session id links
-  inspect, job and WebSocket; inspect metadata is cached in `mini_moka`.
+- Video: uploads go to a `TempDir`; `ffmpeg`/`ffprobe` run as child processes with timeouts. Requests only queue jobs,
+  workers process them (`features/video/worker/`).
+- Jobs and files belong to an `Owner` (user or guest). Handlers behind `resolve_owner` take `owner: Owner`, queries
+  filter by it, and another owner's job is a 404. Log the owner, never the session id.
+- Store files only through `FileService`, which enforces the quotas. Never log or return storage keys.
 - Logging with `tracing` (structured fields, e.g. `info!(user_id = %id, "user created")`). Dates with `chrono`.
 
 ## Style

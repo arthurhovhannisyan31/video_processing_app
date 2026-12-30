@@ -58,14 +58,6 @@ where
       .ok_or_else(|| ApplicationError::NotFound(format!("user {}", id)))
   }
 
-  pub async fn get_by_email(&self, email: &str) -> Result<User, ApplicationError> {
-    match self.repo.find_by_email(&email.to_lowercase()).await {
-      Ok(Some(user)) => Ok(user),
-      Ok(None) => Err(ApplicationError::NotFound(format!("user {}", email))),
-      Err(err) => Err(err)?,
-    }
-  }
-
   pub async fn register(
     &self,
     email: String,

@@ -9,7 +9,7 @@ use crate::features::files::routes::__path_get_job_file;
 use crate::features::jobs::routes::{
   __path_delete_job, __path_get_job, __path_get_job_logs, __path_list_jobs,
 };
-use crate::features::system::routes::{__path_health, __path_openapi};
+use crate::features::system::routes::{__path_health, __path_openapi, __path_ready};
 use crate::features::video::progress::JobUpdate;
 use crate::features::video::routes::{
   __path_inspect_video, __path_process_video, __path_websocket_handler,
@@ -40,6 +40,7 @@ allowed `Origin` when they change state or open a WebSocket, otherwise they get 
     forgot_password,
     reset_password,
     health,
+    ready,
     openapi,
     inspect_video,
     process_video,

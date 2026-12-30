@@ -6,14 +6,12 @@ use axum::extract::Multipart;
 use tracing::{error, info, warn};
 
 use crate::core::error::{DomainError, ServerError};
-use crate::core::hash::calculate_hash;
 use crate::features::files::model::{FileKind, NewStoredFile, StoredFile, object_key};
 use crate::features::files::service::FileService;
 use crate::features::jobs::model::{
   JobId, JobProgress, JobStatus, JobType, NewJobLog, Owner, StatusTransition,
 };
 use crate::features::jobs::repository::JobRepository;
-use crate::features::video::cache::{MediaDataCache, build_media_data_cache};
 use crate::features::video::constants::SOURCE_EXTENSION;
 use crate::features::video::helpers::create_temp_dir;
 use crate::features::video::inspect;
@@ -23,7 +21,6 @@ use crate::features::video::model::MediaMetadata;
 use crate::features::video::process::configs::mime_type;
 
 pub struct VideoService {
-  pub media_data_cache: MediaDataCache,
   jobs: Arc<dyn JobRepository>,
   files: Arc<FileService>,
 }
@@ -37,11 +34,7 @@ struct InspectedUpload {
 
 impl VideoService {
   pub fn new(jobs: Arc<dyn JobRepository>, files: Arc<FileService>) -> Self {
-    Self {
-      media_data_cache: build_media_data_cache(),
-      jobs,
-      files,
-    }
+    Self { jobs, files }
   }
 
   /// Creates a job for the upload, inspects it and stores it as the job's source file. A failure
@@ -65,13 +58,7 @@ impl VideoService {
       Err(err) => return Err(self.fail_job(job_id, owner, JobType::Inspection, err).await),
     };
     let upload = match self
-      .inspect_upload(
-        media_data,
-        owner,
-        job_id,
-        temp_dir.path(),
-        video_inspect_timeout,
-      )
+      .inspect_upload(media_data, job_id, temp_dir.path(), video_inspect_timeout)
       .await
     {
       Ok(upload) => upload,
@@ -95,7 +82,6 @@ impl VideoService {
   async fn inspect_upload(
     &self,
     media_data: Multipart,
-    owner: &Owner,
     job_id: JobId,
     temp_dir: &Path,
     video_inspect_timeout: Duration,
@@ -112,9 +98,6 @@ impl VideoService {
     let inspection_raw_data =
       inspect::ffprobe_runner::inspect_file(&read.local_path, video_inspect_timeout).await?;
     let media = inspect::ffprobe_mapper::map_media_meta(inspection_raw_data)?;
-    self
-      .media_data_cache
-      .insert(calculate_hash(&(&read.file_name, owner)), media.clone());
 
     let logs = [
       NewJobLog::new(JobType::Inspection, JobProgress::Finish),

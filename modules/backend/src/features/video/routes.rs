@@ -166,7 +166,8 @@ again.",
       )
     ),
     (status = UNAUTHORIZED, description = "JWT is invalid, expired or issued before the last password change"),
-    (status = FORBIDDEN, description = "Cookie-authenticated request from a missing or disallowed Origin")
+    (status = FORBIDDEN, description = "Cookie-authenticated request from a missing or disallowed Origin"),
+    (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded (production only)")
   )
 )]
 pub async fn websocket_handler(

@@ -15,8 +15,10 @@ mod test_password_reset {
   use video_processing_server::core::error::{ApplicationError, ServerError};
   use video_processing_server::core::jwt::JwtService;
   use video_processing_server::features::auth::dto::AuthResponse;
-  use video_processing_server::features::auth::middleware::authenticate_user;
-  use video_processing_server::features::auth::repository::PostgresUserRepository;
+  use video_processing_server::features::auth::middleware::authenticate;
+  use video_processing_server::features::auth::repository::{
+    PostgresUserRepository, UserRepository,
+  };
   use video_processing_server::features::auth::service::{AuthService, PasswordResetConfig};
   use video_processing_server::router::routes;
 
@@ -273,8 +275,9 @@ mod test_password_reset {
 
     let app_config = AppConfig::from_env()?;
     let jwt_service = JwtService::new(app_config.jwt_secret.clone())?;
+    let users = PostgresUserRepository::new(pool);
     let auth_service = AuthService::new(
-      PostgresUserRepository::new(pool),
+      users.clone(),
       jwt_service.clone(),
       Arc::new(MockEmailSender::default()),
       PasswordResetConfig {
@@ -283,10 +286,10 @@ mod test_password_reset {
       },
     );
 
-    let user = auth_service.get_by_email(EMAIL).await.expect("user exists");
+    let user = users.find_by_email(EMAIL).await?.expect("user exists");
     let old_token = jwt_service.generate_token(user.id, user.username)?;
     assert!(
-      authenticate_user(&old_token, &jwt_service, &auth_service)
+      authenticate(&old_token, &jwt_service, &auth_service)
         .await
         .is_ok()
     );
@@ -300,14 +303,14 @@ mod test_password_reset {
     );
 
     assert!(matches!(
-      authenticate_user(&old_token, &jwt_service, &auth_service).await,
+      authenticate(&old_token, &jwt_service, &auth_service).await,
       Err(ApplicationError::Unauthorized)
     ));
 
     let (_, new_auth) = login(&server, NEW_PASSWORD).await;
     let new_token = new_auth.expect("login succeeds").token;
     assert!(
-      authenticate_user(&new_token, &jwt_service, &auth_service)
+      authenticate(&new_token, &jwt_service, &auth_service)
         .await
         .is_ok()
     );

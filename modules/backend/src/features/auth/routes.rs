@@ -24,7 +24,6 @@ use crate::features::auth::model::User;
 use crate::features::auth::state::AuthState;
 use crate::router::routes;
 
-#[allow(dead_code)]
 pub fn get_auth_router(app_state: AppState) -> Result<Router<AppState>, ServerError> {
   let mut router = Router::new()
     .route(routes::LOGIN, post(login))
@@ -55,7 +54,6 @@ pub fn get_auth_router(app_state: AppState) -> Result<Router<AppState>, ServerEr
     (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = Object, content_type = "application/json")
   )
 )]
-#[allow(dead_code)]
 pub async fn login(
   State(auth_state): State<Arc<AuthState>>,
   State(app_config): State<Arc<AppConfig>>,
@@ -84,7 +82,6 @@ pub async fn login(
     (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = Object, content_type = "application/json")
   )
 )]
-#[allow(dead_code)]
 pub async fn register(
   State(auth_state): State<Arc<AuthState>>,
   Json(payload): Json<CreateUserRequest>,
@@ -121,7 +118,6 @@ pub async fn register(
     (status = BAD_REQUEST, description = "Email is invalid", body = Object, content_type = "application/json"),
   )
 )]
-#[allow(dead_code)]
 pub async fn forgot_password(
   State(auth_state): State<Arc<AuthState>>,
   Json(payload): Json<ForgotPasswordRequest>,
@@ -152,7 +148,6 @@ pub async fn forgot_password(
     (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = Object, content_type = "application/json")
   )
 )]
-#[allow(dead_code)]
 pub async fn reset_password(
   State(auth_state): State<Arc<AuthState>>,
   Json(payload): Json<ResetPasswordRequest>,
@@ -166,7 +161,6 @@ pub async fn reset_password(
 
   Ok(StatusCode::NO_CONTENT)
 }
-#[allow(dead_code)]
 fn build_auth_response(
   status: StatusCode,
   token: String,

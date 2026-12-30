@@ -1,0 +1,26 @@
+### List jobs, newest first
+GET {{api_host}}/video/jobs?limit=20&offset=0
+Accept: application/json
+Authorization: Bearer {{token}}
+
+### List jobs as a guest (the response sets the session cookie)
+GET {{api_host}}/video/jobs
+Accept: application/json
+
+### Job with its files and inspection data
+GET {{api_host}}/video/jobs/{{job_id}}
+Accept: application/json
+Authorization: Bearer {{token}}
+
+### Steps of the job, oldest first
+GET {{api_host}}/video/jobs/{{job_id}}/logs
+Accept: application/json
+Authorization: Bearer {{token}}
+
+### Delete the job with its files and logs
+DELETE {{api_host}}/video/jobs/{{job_id}}
+Authorization: Bearer {{token}}
+
+### Live updates of all jobs
+WEBSOCKET ws://localhost:8080/api/video/ws
+Authorization: Bearer {{token}}

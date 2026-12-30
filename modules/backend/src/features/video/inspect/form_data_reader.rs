@@ -1,11 +1,9 @@
 use std::path::Path;
-use std::str::FromStr;
 
 use axum::extract::Multipart;
 
 use crate::core::error::{InputError, ServerError};
-use crate::features::video::configs::FieldName;
-use crate::features::video::constants::SOURCE_FILE_NAME;
+use crate::features::video::constants::{SOURCE_FILE_NAME, UPLOAD_FIELD_NAME};
 use crate::features::video::helpers::{read_form_data_meta, read_form_data_to_file};
 use crate::features::video::inspect::types::ReadFileMeta;
 
@@ -18,28 +16,28 @@ pub async fn read(
 ) -> Result<ReadFileMeta, ServerError> {
   let mut meta = ReadFileMeta::default();
 
-  while let Some(mut field) = media_data
+  // Only the first field is read, the upload has no others
+  if let Some(mut field) = media_data
     .next_field()
     .await
     .map_err(InputError::Multipart)?
   {
     let field_name = field
       .name()
-      .ok_or(InputError::DataError("Missing field name".to_string()))?
-      .to_string();
-
-    if FieldName::from_str(&field_name)? == FieldName::Video {
-      *file_name = field.file_name().map(str::to_string);
-      let mut form_data_meta = read_form_data_meta(&mut field).await?;
-      // A fixed local name, so that a long or malicious one can't break anything
-      form_data_meta.safe_file_name = SOURCE_FILE_NAME.to_string();
-      let local_path = read_form_data_to_file(&mut field, &form_data_meta, temp_dir).await?;
-
-      meta.file_name = form_data_meta.original_file_name;
-      meta.local_path = local_path;
-
-      break;
+      .ok_or(InputError::DataError("Missing field name".to_string()))?;
+    if field_name != UPLOAD_FIELD_NAME {
+      Err(InputError::DataError(format!(
+        "Field '{field_name}' is not supported"
+      )))?;
     }
+
+    *file_name = field.file_name().map(str::to_string);
+    let mut form_data_meta = read_form_data_meta(&mut field).await?;
+    // A fixed local name, so that a long or malicious one can't break anything
+    form_data_meta.safe_file_name = SOURCE_FILE_NAME.to_string();
+
+    meta.local_path = read_form_data_to_file(&mut field, &form_data_meta, temp_dir).await?;
+    meta.file_name = form_data_meta.original_file_name;
   }
 
   if meta.file_name.is_empty() {

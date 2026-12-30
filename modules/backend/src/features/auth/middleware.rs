@@ -1,14 +1,9 @@
-use axum::extract::{Request, State};
 use axum::http::{HeaderMap, header};
-use axum::middleware::Next;
-use axum::response::Response;
 use cookie::Cookie;
 
-use crate::core::app_state::AppState;
 use crate::core::error::ApplicationError;
 use crate::core::jwt::JwtService;
 use crate::features::auth::constants::ACCESS_TOKEN_COOKIE;
-use crate::features::auth::dto::AuthenticatedUser;
 use crate::features::auth::model::User;
 use crate::features::auth::repository::PostgresUserRepository;
 use crate::features::auth::service::AuthService;
@@ -28,26 +23,6 @@ impl TokenSource {
       TokenSource::Header(token) | TokenSource::Cookie(token) => token,
     }
   }
-}
-
-/// Rejects requests without a valid JWT
-#[allow(dead_code)]
-pub async fn auth(
-  State(app_state): State<AppState>,
-  headers: HeaderMap,
-  mut request: Request,
-  next: Next,
-) -> Result<Response, ApplicationError> {
-  let token = find_token(&headers)?.ok_or(ApplicationError::Unauthorized)?;
-  let authenticated_user = authenticate_user(
-    token.token(),
-    &app_state.auth_state.jwt_service,
-    &app_state.auth_state.auth_service,
-  )
-  .await?;
-
-  request.extensions_mut().insert(authenticated_user);
-  Ok(next.run(request).await)
 }
 
 /// Finds the JWT of a request: the `Authorization` header wins over the `access_token` cookie.
@@ -106,21 +81,6 @@ pub async fn authenticate(
   }
 
   Ok(user)
-}
-
-#[allow(dead_code)]
-pub async fn authenticate_user(
-  token: &str,
-  jwt_service: &JwtService,
-  auth_service: &AuthService<PostgresUserRepository>,
-) -> Result<AuthenticatedUser, ApplicationError> {
-  let user = authenticate(token, jwt_service, auth_service).await?;
-
-  Ok(AuthenticatedUser {
-    user_id: user.id.to_string(),
-    username: user.username,
-    email: user.email,
-  })
 }
 
 #[cfg(test)]

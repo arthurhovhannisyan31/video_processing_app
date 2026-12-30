@@ -62,7 +62,6 @@ impl EmailSender for SmtpEmailSender {
   }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SentEmail {
   pub to: String,
@@ -71,7 +70,6 @@ pub struct SentEmail {
 }
 
 /// Captures emails in memory instead of sending them, used in tests
-#[allow(dead_code)]
 #[derive(Clone, Default)]
 pub struct MockEmailSender {
   pub sent: Arc<Mutex<Vec<SentEmail>>>,

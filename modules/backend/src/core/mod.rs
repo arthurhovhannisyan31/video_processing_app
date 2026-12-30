@@ -5,7 +5,6 @@ pub mod database;
 pub mod email;
 pub mod error;
 pub mod governor;
-pub mod hash;
 pub mod jwt;
 pub mod logging;
 pub mod multipart_uploads;
