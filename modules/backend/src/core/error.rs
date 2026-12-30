@@ -55,10 +55,6 @@ pub enum ApplicationError {
 
 #[derive(Debug, Error)]
 pub enum DomainError {
-  #[error("Access is forbidden")]
-  Forbidden,
-  #[error("Invalid credentials")]
-  InvalidCredentials,
   #[error("internal error: {0}")]
   Internal(String),
   #[error("User already exists")]
@@ -95,8 +91,6 @@ pub enum DomainError {
     "Storage shared by all guests is full. Sign in to use your own storage space, or try again later"
   )]
   GuestQuotaExceeded,
-  #[error("User not found: {0}")]
-  UserNotFound(i64),
   #[error("Sqlx error")]
   SqlxError(#[from] sqlx::Error),
 }
@@ -159,10 +153,6 @@ pub enum ServerError {
   SqlxError(#[from] sqlx::Error),
   #[error("Serde_json error: {0}")]
   SerdeJson(#[from] serde_json::Error),
-  #[error("Stale cache. Run inspection again: {0}")]
-  StaleCache(String),
-  #[error("Failed sending message with ws sink: {0}")]
-  SocketSink(#[from] axum::Error),
   #[error(transparent)]
   StartupError(#[from] StartupError),
   #[error(transparent)]
@@ -236,8 +226,6 @@ impl IntoResponse for ApplicationError {
 impl From<DomainError> for ApplicationError {
   fn from(value: DomainError) -> Self {
     match value {
-      DomainError::Forbidden => ApplicationError::Forbidden,
-      DomainError::InvalidCredentials => ApplicationError::Unauthorized,
       DomainError::Internal(msg) => ApplicationError::Internal(msg),
       DomainError::UserAlreadyExists => {
         ApplicationError::Conflict("User already exists".to_string())
@@ -257,9 +245,6 @@ impl From<DomainError> for ApplicationError {
       | DomainError::GuestJobLimitReached
       | DomainError::OwnerQuotaExceeded
       | DomainError::GuestQuotaExceeded => ApplicationError::Conflict(value.to_string()),
-      DomainError::UserNotFound(id) => {
-        ApplicationError::NotFound(format!("User not found: {}", id))
-      }
       DomainError::SqlxError(msg) => ApplicationError::Internal(msg.to_string()),
     }
   }
@@ -286,8 +271,6 @@ impl From<ServerError> for ApplicationError {
       ServerError::Jwt(err) => ApplicationError::Internal(err.to_string()),
       ServerError::PasswordHash(err) => ApplicationError::Internal(err.to_string()),
       ServerError::HttpError(err) => ApplicationError::Internal(err.to_string()),
-      ServerError::StaleCache(err) => ApplicationError::BadRequest(err.to_string()),
-      ServerError::SocketSink(err) => ApplicationError::Internal(err.to_string()),
       ServerError::TracingParseError(err) => ApplicationError::Internal(err.to_string()),
       ServerError::OtherError(err) => ApplicationError::BadRequest(err.to_string()),
       ServerError::Storage(err) => err.into(),

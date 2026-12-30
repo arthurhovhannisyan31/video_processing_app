@@ -82,8 +82,6 @@ same for failed processing (`get_failure_message` in `features/video/process/hel
 
 | Variant              | Maps to                              |
 |----------------------|--------------------------------------|
-| `Forbidden`          | `ApplicationError::Forbidden`        |
-| `InvalidCredentials` | `ApplicationError::Unauthorized`     |
 | `UserAlreadyExists`  | `ApplicationError::Conflict`         |
 | `FileAlreadyExists`  | `ApplicationError::Conflict`         |
 | `JobNotFound`        | `ApplicationError::NotFound`         |
@@ -93,12 +91,10 @@ same for failed processing (`get_failure_message` in `features/video/process/hel
 | `JobNotReady`, `JobAlreadyQueued`, `JobAlreadyDone`, `JobSourceMissing`, `GuestJobLimitReached` | `ApplicationError::Conflict` |
 | `OwnerQuotaExceeded` | `ApplicationError::Conflict`         |
 | `GuestQuotaExceeded` | `ApplicationError::Conflict`         |
-| `UserNotFound(id)`   | `ApplicationError::NotFound`         |
 | `Internal(msg)`      | `ApplicationError::Internal`         |
 | `SqlxError(err)`     | `ApplicationError::Internal`         |
 
-`Forbidden`, `InvalidCredentials` and `UserNotFound` are not constructed anywhere yet; the service
-currently returns the matching `ApplicationError` variants directly.
+`AuthService` returns the `ApplicationError` variants for invalid credentials and unknown users directly.
 
 ## `ServerError`
 
@@ -108,18 +104,17 @@ router and rate limiter (`core/governor.rs`) setup, `main.rs` / `http.rs`.
 
 It wraps third-party errors via `#[from]` (`io`, `sqlx`, `lettre`, `jsonwebtoken`, `argon2`,
 `serde_json`, int/float parsing, socket address parsing (`AddrParseError`), `http::Error`, tokio
-`JoinError`, axum WebSocket errors, tracing filter, `anyhow`)
+`JoinError`, tracing filter, `anyhow`)
 and nests `DomainError`, `InputError`, `StartupError` and `StorageError`. Own variants:
 
 - `Processing(String)` — `ffmpeg` / `ffprobe` failed to spawn or exited with an error, or `ffprobe` timed out.
 - `ProcessingTimeout` — `ffmpeg` took longer than `BACKEND_VIDEO_PROCESS_TIMEOUT`.
-- `StaleCache(String)` — cached inspection data is outdated (currently unused).
 
 Conversion to `ApplicationError`:
 
 | Variant                                  | Maps to                        | Message exposed |
 |------------------------------------------|--------------------------------|-----------------|
-| `InputError`, `StaleCache`, `OtherError` | `ApplicationError::BadRequest` | yes             |
+| `InputError`, `OtherError`               | `ApplicationError::BadRequest` | yes             |
 | `Domain`                                 | see `DomainError` above        | depends         |
 | `Storage`                                | see `StorageError` below       | no (logged)     |
 | everything else                          | `ApplicationError::Internal`   | no (logged)     |
@@ -136,12 +131,12 @@ used for invalid rate limiter config.
 Invalid client input in the video feature. Always ends up as a 400 with its message shown to the
 user.
 
-- `DataError(String)` — missing or invalid form fields, bad file name/extension, empty upload, zero
-  duration, unparseable `ffprobe` output.
+- `DataError(String)` — missing or invalid form fields, bad file name/extension, empty upload,
+  unparseable `ffprobe` output.
 - `MissingMediaData(String)` — `ffprobe` output has no `format` or `streams`.
 - `Multipart(MultipartError)` — failed reading the multipart body.
 
-Raised in `features/video/{inspect,process}/form_data_reader.rs`, `features/video/helpers.rs`,
+Raised in `features/video/inspect/form_data_reader.rs`, `features/video/helpers.rs`,
 `features/video/inspect/{types,utils}.rs` and `features/video/process/types.rs`. It travels as
 `ServerError::InputError` (`#[error(transparent)]`, so the message is unchanged).
 

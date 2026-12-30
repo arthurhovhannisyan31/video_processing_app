@@ -14,6 +14,8 @@ pub static FILE_EXTENSIONS_WHITE_LIST: &[&str] = &["mp4"];
 pub const UPLOAD_WRITE_BUFFER_SIZE: usize = 1024 * 1024;
 // Guest sessions and their files are kept for this many hours after the last use
 pub const GUEST_RETENTION_HOURS: u64 = 24;
+// Form field of `POST /video/inspect`
+pub const UPLOAD_FIELD_NAME: &str = "video";
 // Local name of an upload while it is inspected
 pub const SOURCE_FILE_NAME: &str = "source.mp4";
 pub const SOURCE_EXTENSION: &str = "mp4";

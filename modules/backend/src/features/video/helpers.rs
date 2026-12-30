@@ -2,7 +2,6 @@ use std::fmt::Display;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::str::FromStr;
-use std::time::Duration;
 
 use axum::extract::multipart::Field;
 use serde::{Deserialize, Deserializer};
@@ -12,12 +11,7 @@ use tokio::io;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use crate::core::error::{InputError, ServerError};
-use crate::core::hash::calculate_hash;
-use crate::features::jobs::model::Owner;
-use crate::features::video::cache::MediaDataCache;
 use crate::features::video::constants::{FILE_EXTENSIONS_WHITE_LIST, UPLOAD_WRITE_BUFFER_SIZE};
-use crate::features::video::inspect;
-use crate::features::video::process::types::{Extension, OutputVideoMeta};
 use crate::features::video::types::ReadFormDataMeta;
 
 pub fn deserialize_string_to_type<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -47,44 +41,6 @@ pub fn create_temp_dir() -> Result<TempDir, ServerError> {
       ErrorKind::PermissionDenied,
       format!("Failed to create temp directory: {err}"),
     ))
-  })
-}
-
-pub fn build_output_meta(
-  path: &str,
-  suffix: &str,
-  extension: &Extension,
-) -> Result<OutputVideoMeta, ServerError> {
-  if path.is_empty() {
-    return Err(ServerError::IO(io::Error::new(
-      ErrorKind::NotFound,
-      "File not found",
-    )));
-  }
-  if suffix.is_empty() {
-    Err(InputError::DataError("Suffix is empty".to_string()))?;
-  }
-
-  let path = Path::new(path);
-  let stem = path
-    .file_stem()
-    .ok_or(InputError::DataError(
-      "Failed to read file stem".to_string(),
-    ))?
-    .to_str()
-    .ok_or(InputError::DataError(
-      "Failed to convert file stem to string".to_string(),
-    ))?;
-  let parent_path = path.parent().ok_or(ServerError::IO(io::Error::new(
-    ErrorKind::NotFound,
-    "Failed to read file parent directory",
-  )))?;
-  let new_name = format!("{stem}{suffix}.{extension}");
-  let output_path = parent_path.join(&new_name);
-
-  Ok(OutputVideoMeta {
-    name: new_name,
-    path: output_path.to_string_lossy().to_string(),
   })
 }
 
@@ -157,33 +113,6 @@ pub async fn read_form_data_to_file(
   Ok(local_file_path)
 }
 
-pub async fn get_file_duration(
-  file_name: &str,
-  owner: &Owner,
-  local_path: &str,
-  media_data_cache: &MediaDataCache,
-  video_inspect_timeout: Duration,
-) -> Result<f64, ServerError> {
-  let file_hash = calculate_hash(&(file_name, owner));
-
-  let duration = match media_data_cache.get(&file_hash) {
-    Some(meta) => meta.duration_seconds,
-    None => {
-      let inspection_raw_data =
-        inspect::ffprobe_runner::inspect_file(local_path, video_inspect_timeout).await?;
-      let media_meta_data = inspect::ffprobe_mapper::map_media_meta(inspection_raw_data)?;
-      media_data_cache.insert(file_hash, media_meta_data.clone());
-      media_meta_data.duration_seconds
-    }
-  };
-
-  if duration <= 0.0 {
-    Err(InputError::DataError("File has zero duration".to_string()))?;
-  }
-
-  Ok(duration)
-}
-
 #[cfg(test)]
 mod tests {
   use axum::body::Body;
@@ -192,33 +121,6 @@ mod tests {
   use tempfile::tempdir;
 
   use super::*;
-
-  #[test]
-  fn test_append_path_suffix() {
-    assert!(build_output_meta("", "", &Extension::Mp4).is_err());
-    assert!(build_output_meta("/", "", &Extension::Mp4).is_err());
-    assert!(build_output_meta("", "/", &Extension::Mp4).is_err());
-    assert!(build_output_meta("/", "temp", &Extension::Mp4).is_err());
-    assert!(build_output_meta("/file.ext", "", &Extension::Mp4).is_err());
-
-    // Output extension comes from the requested format, not the input file
-    let meta = build_output_meta("/file.ext", "-temp", &Extension::Mp4).unwrap();
-    assert_eq!(meta.name, "file-temp.mp4");
-    assert_eq!(meta.path, "/file-temp.mp4");
-
-    let meta = build_output_meta("../file.mp4", "-temp", &Extension::Webm).unwrap();
-    assert_eq!(meta.name, "file-temp.webm");
-    assert_eq!(meta.path, "../file-temp.webm");
-
-    // Input without extension is accepted, the requested one is appended
-    let meta = build_output_meta("/dir", "temp", &Extension::Mp4).unwrap();
-    assert_eq!(meta.name, "dirtemp.mp4");
-    assert_eq!(meta.path, "/dirtemp.mp4");
-
-    let meta = build_output_meta("/tmp/dir/file.mp4", "_output", &Extension::Mkv).unwrap();
-    assert_eq!(meta.name, "file_output.mkv");
-    assert_eq!(meta.path, "/tmp/dir/file_output.mkv");
-  }
 
   async fn multipart_from_field(filename: Option<&str>, content: &[u8]) -> Multipart {
     let boundary = "test-boundary";

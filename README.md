@@ -26,6 +26,7 @@ It's a monorepo with a Rust API server and a Next.js web client:
 - **Process:** compress or convert with H.264 or VP9, output to MP4, MKV, MOV or WebM, with preset and quality options
 - **History:** list your jobs with their status, files and steps, as a user or a guest
 - **Preview and download:** play, seek in and download your stored files
+- **Guests:** everything works without an account, with less space and shorter retention
 - **Live progress:** job progress is parsed from `ffmpeg` output and pushed to the browser over a WebSocket
 - **Accounts:** sign up, sign in, and reset a forgotten password by email
 
@@ -55,7 +56,7 @@ It's a monorepo with a Rust API server and a Next.js web client:
 - **OpenAPI is the API contract.** Handlers are annotated with `utoipa`, a small binary writes `openapi.json`, and
   `hey-api` generates a typed TypeScript client from it. Changing a Rust DTO breaks the frontend build until the client
   is regenerated, so the two sides can't drift apart.
-- **Feature-based backend layout.** Each feature in `src/features/{auth,system,video}` owns its routes, DTOs, service,
+- **Feature-based backend layout.** Each feature in `src/features/{auth,files,jobs,system,video}` owns its routes, DTOs, service,
   repository and state. Shared concerns live in `src/core`.
 - **One error boundary.** Domain and server errors convert into a single `ApplicationError`, which is the only type
   that maps to an HTTP status and a `{ "message": ... }` body.
@@ -68,6 +69,8 @@ It's a monorepo with a Rust API server and a Next.js web client:
 
 - Per-IP rate limiting on auth, upload, processing and WebSocket routes with `tower_governor` (production only). A background Tokio task clears
   stale limiter entries.
+- Storage is limited per user, per guest, for all guests together and in total. User files expire after 30 days, guest
+  jobs are deleted after 24 hours, and a cleanup task removes what interrupted uploads leave behind.
 - nginx caps the upload size and the number of WebSocket connections per IP.
 - Passwords are hashed with argon2. Login checks a dummy hash when the user doesn't exist, so response time doesn't
   reveal which emails are registered.
@@ -79,9 +82,9 @@ It's a monorepo with a Rust API server and a Next.js web client:
 
 |          |                                                                                                        |
 |----------|--------------------------------------------------------------------------------------------------------|
-| Backend  | Rust, Axum, Tokio, SQLx/PostgreSQL, JWT + argon2, `ffmpeg`/`ffprobe`, utoipa (OpenAPI), mini-moka      |
+| Backend  | Rust, Axum, Tokio, SQLx/PostgreSQL, JWT + argon2, `ffmpeg`/`ffprobe`, utoipa (OpenAPI), object_store    |
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS, shadcn/ui, TanStack Query, Jotai, better-auth, hey-api |
-| Infra    | Hetzner VPS, Docker Compose, nginx, certbot, Vercel (frontend), Docker Hub, GitHub Actions, Sentry     |
+| Infra    | Hetzner VPS, Docker Compose, Garage (S3), nginx, certbot, Vercel (frontend), Docker Hub, GitHub Actions, Sentry     |
 | Testing  | cargo-nextest, axum-test, proptest, per-test Postgres databases, sample media fixtures                 |
 
 ## Repository layout

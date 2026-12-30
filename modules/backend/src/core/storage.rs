@@ -178,8 +178,7 @@ impl ObjectFileStorage {
     Ok(store)
   }
 
-  /// Used by the test setup; the binary compiles its own module tree
-  #[allow(dead_code)]
+  /// Used by the test setup
   pub fn in_memory() -> Self {
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
 

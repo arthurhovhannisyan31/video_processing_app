@@ -38,7 +38,7 @@ async fn health() -> Json<Value> {
   get,
   path = routes::READY,
   responses(
-    (status = OK, body = Value),
+    (status = OK, description = "Database and file storage are available"),
     (status = SERVICE_UNAVAILABLE, description = "Database or file storage is down"),
   )
 )]

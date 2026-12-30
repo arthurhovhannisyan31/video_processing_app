@@ -10,7 +10,3 @@ Range: bytes=0-1023
 ### Download the output file
 GET {{api_host}}/video/jobs/{{job_id}}/files/output?download=true
 Authorization: Bearer {{token}}
-
-### Delete the job with its files and logs
-DELETE {{api_host}}/video/jobs/{{job_id}}
-Authorization: Bearer {{token}}

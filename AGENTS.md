@@ -52,7 +52,7 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
 - `src/features/{auth,files,jobs,system,video}` each contain routes / dto / service / repository / state. Per-feature state is a
   field of `AppState` (`src/core/app_state.rs`) and is extracted in handlers via `FromRef` (e.g.
   `State<Arc<VideoState>>`); each `impl FromRef<AppState>` lives in the same file as the type it extracts. When adding
-  a feature, wire its state into `AppState::new` **and** into `tests/common/utils.rs::setup_router_with_email`, which
+  a feature, wire its state into `AppState::new` **and** into `tests/common/utils.rs::build_test_app`, which
   builds `AppState` by hand (with `MockEmailSender`).
 - File storage: `core/storage.rs` `FileStorage` trait on `object_store` (S3/Garage at runtime, in memory in
   `tests/common/utils.rs`), held in `AppState` as `Arc<dyn FileStorage>`. Store files only through `FileService`
@@ -68,9 +68,8 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
   `mailpit:1025` when `BACKEND_SMTP_HOST` is empty — set `localhost` when running outside Docker).
 - Video flow (`features/video/service.rs`): uploads are written to a `TempDir`, `ffprobe`/`ffmpeg` run as child
   processes with timeouts. `/video/inspect` creates a job (`inspecting` → `ready`, or `error` with a reason
-  that is safe to show), stores the upload through `FileService` and also caches its metadata in an in-memory
-  `mini_moka` cache keyed by hash (file name + owner); the client's file name is only ever shown, never used in
-  paths or keys. `POST /video/jobs` (JSON: `file_id` + options) only queues the job:
+  that is safe to show) and stores the upload through `FileService` with the inspection data as the file's `meta`; the
+  client's file name is only ever shown, never used in paths or keys. `POST /video/jobs` (JSON: `file_id` + options) only queues the job:
   `ProcessingOptions::parse` (`process/types.rs`) validates the options, `JobRepository::enqueue` does all checks and the
   status change in one transaction (guests: one active job, under the owner lock), and `JobService::queue_signal` wakes
   workers.

@@ -17,7 +17,8 @@ and PostgreSQL. It exposes endpoints for user auth (incl. email-based password r
 - **API docs:** [utoipa](https://github.com/juhaku/utoipa) generates an OpenAPI 3 spec, served at `/api/openapi` and
   also exported to `openapi.json` for the frontend client generator
 - **Rate limiting:** [tower_governor](https://crates.io/crates/tower_governor) (enabled in production only)
-- **Caching:** [mini-moka](https://crates.io/crates/mini-moka) in-memory cache for inspection results
+- **File storage:** [object_store](https://crates.io/crates/object_store) with an S3 backend
+  ([Garage](https://garagehq.deuxfleurs.fr/))
 - **Error tracking:** [Sentry](https://sentry.io)
 - **Testing:** [axum-test](https://crates.io/crates/axum-test), [proptest](https://crates.io/crates/proptest)
 
@@ -39,14 +40,13 @@ src/
 │       ├── progress.rs       # job updates and the interface to report them
 │       ├── connections.rs    # open WebSockets per owner, sends them job updates
 │       ├── websocket.rs      # serves one WebSocket: updates, pings, closing
-│       ├── cache.rs          # in-memory inspection cache (1h TTL, 10min idle)
 │       ├── service.rs        # inspection
 │       └── routes.rs         # /video/inspect, /video/jobs, /video/ws (WebSocket)
 ├── bin/openapi_generator.rs  # standalone bin that writes openapi.json
 ├── router.rs                 # route path constants + router assembly
 ├── http.rs                   # server bootstrap (bind + serve)
 ├── main.rs / lib.rs
-migrations/                   # SQLx migrations (Postgres): users, password_reset_tokens
+migrations/                   # SQLx migrations (Postgres): users, password_reset_tokens, jobs, files, job_logs
 .sqlx/                        # SQLx offline query cache (commit it)
 http-client/                  # .http request files for manual API testing
 tests/                        # integration tests + fixtures

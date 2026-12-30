@@ -115,5 +115,5 @@ yarn check    # types + lint
 
 - `next.config.ts` enables the React Compiler.
 - SEO: `/`, `/signin` and `/signup` are indexable; `/forgot-password` and `/reset-password` are `noindex` and disallowed in `robots.ts`. Metadata defaults (title template, OG/Twitter, `metadataBase`) live in `src/app/layout.tsx`. Metadata routes are excluded from the `src/proxy.ts` matcher so crawlers aren't redirected to sign-in.
-- Video processing progress is streamed over a WebSocket (`useWebSocket` hook, `/api/video/ws` on the backend) and reflected in the `videoStore` jotai atom. The backend ties the socket to the session cookie, so only one tab per session can receive progress.
+- Video processing progress is streamed over a WebSocket (`useWebSocket` hook, `/api/video/ws` on the backend) and reflected in the `videoStore` jotai atom. The backend sends the updates of a user or guest to all of their open connections. The page still expects the old message format and upload-to-process flow, so processing and live progress don't work until it is reworked for stored jobs.
 - `yarn build` regenerates the API client from the **remote** schema before building.

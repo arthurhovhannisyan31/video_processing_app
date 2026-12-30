@@ -43,5 +43,5 @@ Only the backend has tests. Frontend verification is `yarn check`.
 ## Rules
 
 - `unwrap` / `expect` / `panic` are allowed in tests only.
-- New feature state must also be wired into `tests/common/utils.rs::setup_router_with_email`.
+- New feature state must also be wired into `tests/common/utils.rs::build_test_app`.
 - Tests must pass with `cargo clippy --all-targets` clean, since pre-push and CI run both.
