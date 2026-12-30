@@ -95,7 +95,10 @@ check, format-check, test and audit. CI (`.github/workflows/code-validation.yml`
 - File content (`GET /video/jobs/{id}/files/{kind}`) is served by `features/files/routes.rs` through `FileService::open`,
   also with its own router and no rate limit. Reads in `core/storage.rs` use a client without a request timeout and
   limit only the waits on storage, so paused videos keep working; don't add a total timeout there.
-- Rate limiting (`tower_governor`, auth + video router) is only applied when `IS_PRODUCTION=true`.
+- Rate limiting (`tower_governor`) is only applied when `IS_PRODUCTION=true`. Auth routes are limited per IP. The video
+  router (`POST /video/inspect`, `POST /video/jobs`, `/video/ws`) uses `features/video/rate_limit.rs`, which runs after
+  `resolve_owner`: users are limited by user id, guests by session id and also by IP. Tests turn it on with
+  `config.video.rate_limits` and `setup_router_with_config`.
 - Style: 2-space indent, max width 100, imports grouped std/external/crate (`.rustfmt.toml`). Unwrap/expect/panic are
   allowed only in tests.
 

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Multipart, State, WebSocketUpgrade};
@@ -8,20 +7,18 @@ use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::{any, post};
 use axum::{Json, Router};
-use tower_governor::GovernorLayer;
-use tower_governor::key_extractor::SmartIpKeyExtractor;
 use tracing::error;
 
 use crate::core::app_config::AppConfig;
 use crate::core::app_state::AppState;
 use crate::core::error::{ApplicationError, ErrorBody, ServerError};
-use crate::core::governor::build_rate_limiter_config;
 use crate::features::auth::owner::resolve_owner;
 use crate::features::jobs::dto::JobDetailsResponse;
 use crate::features::jobs::model::Owner;
 use crate::features::jobs::state::JobState;
 use crate::features::video::inspect::dto::VideoInspectionResponse;
 use crate::features::video::progress::JobUpdate;
+use crate::features::video::rate_limit::{VideoRateLimiters, limit_requests};
 use crate::features::video::spec::{InspectVideoPayload, ProcessVideoPayload};
 use crate::features::video::state::VideoState;
 use crate::features::video::websocket::{reject_connection, serve_connection};
@@ -35,21 +32,9 @@ pub fn get_video_router(app_state: AppState) -> Result<Router<AppState>, ServerE
     .route(routes::VIDEO_JOBS, post(process_video).layer(body_limit))
     .route(routes::VIDEO_WEB_SOCKET, any(websocket_handler));
 
-  if app_state.app_config.is_production {
-    let governor_conf = build_rate_limiter_config(
-      SmartIpKeyExtractor,
-      Some(Duration::from_secs(
-        app_state.app_config.video.rate_limit_period,
-      )),
-      Some(app_state.app_config.video.rate_limit_size),
-    )?;
-
-    {
-      let mut rate_limiters = app_state.system_state.rate_limiters.lock();
-      rate_limiters.push(governor_conf.limiter().clone())
-    }
-
-    router = router.layer(GovernorLayer::new(governor_conf));
+  if let Some(config) = &app_state.app_config.video.rate_limits {
+    let limiters = VideoRateLimiters::new(config, &app_state.system_state)?;
+    router = router.layer(from_fn_with_state(Arc::new(limiters), limit_requests));
   }
 
   // Added after the rate limiter so that it runs first: an invalid token gets 401, not 429
@@ -81,7 +66,12 @@ file. A failed upload leaves a job in `error` with the reason. Open to signed-in
     (status = NOT_FOUND, description = "Job was deleted during the upload", body = ErrorBody),
     (status = CONFLICT, description = "Storage limit of the owner or of all guests is reached", body = ErrorBody),
     (status = PAYLOAD_TOO_LARGE, description = "Request body exceeds the configured size limit"),
-    (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded (production only)"),
+    (
+      status = TOO_MANY_REQUESTS,
+      description = "Rate limit exceeded (production only)",
+      body = ErrorBody,
+      headers(("Retry-After" = u64, description = "Seconds until the next request is allowed"))
+    ),
     (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = ErrorBody),
     (status = SERVICE_UNAVAILABLE, description = "File storage is unavailable"),
     (status = INSUFFICIENT_STORAGE, description = "The whole service is out of storage space", body = ErrorBody)
@@ -121,7 +111,12 @@ queued again. Open to signed-in users and guests; a guest can have one queued or
     (status = NOT_FOUND, description = "File doesn't exist, isn't a source file or belongs to another owner", body = ErrorBody),
     (status = CONFLICT, description = "Job can't be queued in its current status, its source isn't stored, or a guest already has an active job", body = ErrorBody),
     (status = GONE, description = "Job has expired and its file was deleted", body = ErrorBody),
-    (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded (production only)"),
+    (
+      status = TOO_MANY_REQUESTS,
+      description = "Rate limit exceeded (production only)",
+      body = ErrorBody,
+      headers(("Retry-After" = u64, description = "Seconds until the next request is allowed"))
+    ),
     (status = INTERNAL_SERVER_ERROR, description = "Server internal error", body = ErrorBody)
   )
 )]
@@ -167,7 +162,12 @@ again.",
     ),
     (status = UNAUTHORIZED, description = "JWT is invalid, expired or issued before the last password change"),
     (status = FORBIDDEN, description = "Cookie-authenticated request from a missing or disallowed Origin"),
-    (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded (production only)")
+    (
+      status = TOO_MANY_REQUESTS,
+      description = "Rate limit exceeded (production only)",
+      body = ErrorBody,
+      headers(("Retry-After" = u64, description = "Seconds until the next request is allowed"))
+    )
   )
 )]
 pub async fn websocket_handler(

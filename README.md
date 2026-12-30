@@ -67,8 +67,8 @@ It's a monorepo with a Rust API server and a Next.js web client:
 
 ### Security and limits
 
-- Per-IP rate limiting on auth, upload, processing and WebSocket routes with `tower_governor` (production only). A background Tokio task clears
-  stale limiter entries.
+- Rate limiting with `tower_governor` (production only): per IP on auth routes; on upload, processing and WebSocket
+  routes per user, or per guest session and IP address. A background Tokio task clears stale limiter entries.
 - Storage is limited per user, per guest, for all guests together and in total. User files expire after 30 days, guest
   jobs are deleted after 24 hours, and a cleanup task removes what interrupted uploads leave behind.
 - nginx caps the upload size and the number of WebSocket connections per IP.
