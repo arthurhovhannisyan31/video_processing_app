@@ -5,6 +5,7 @@ pub mod inspect;
 pub mod model;
 pub mod process;
 pub mod progress;
+pub mod rate_limit;
 pub mod routes;
 pub mod service;
 pub mod spec;

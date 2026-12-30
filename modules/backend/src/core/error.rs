@@ -43,6 +43,11 @@ pub enum ApplicationError {
   /// `size` is the size of the whole file
   #[error("Range is outside the file of {size} bytes")]
   RangeNotSatisfiable { size: u64 },
+  #[error("Too many requests: {message}")]
+  TooManyRequests {
+    message: String,
+    retry_after_secs: u64,
+  },
   #[error("Internal server error: {0}")]
   Internal(String),
   #[error("Validation error")]
@@ -181,6 +186,15 @@ impl IntoResponse for ApplicationError {
         Json(ErrorBody {
           message: "The requested range is outside the file".to_string(),
         }),
+      )
+        .into_response(),
+      ApplicationError::TooManyRequests {
+        message,
+        retry_after_secs,
+      } => (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, retry_after_secs.to_string())],
+        Json(ErrorBody { message }),
       )
         .into_response(),
       ApplicationError::Forbidden => StatusCode::FORBIDDEN.into_response(),

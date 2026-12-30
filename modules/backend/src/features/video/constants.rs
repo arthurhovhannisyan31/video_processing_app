@@ -5,9 +5,17 @@ pub const VIDEO_INSPECT_TIMEOUT: u32 = 20;
 pub const VIDEO_PROCESS_TIMEOUT: u32 = 300;
 // Workers, each running one ffmpeg job at a time
 pub const VIDEO_MAX_CONCURRENT_JOBS: usize = 8;
-// # When quota exceeded replenish 1 more element each 60 seconds
-pub const VIDEO_RATE_LIMIT_PERIOD: u64 = 60;
-pub const VIDEO_RATE_LIMIT_SIZE: u32 = 100;
+// Rate limits: requests that can be made at once, and seconds until one more is allowed
+pub const USER_RATE_LIMIT_PERIOD_SEC: u64 = 60;
+pub const USER_RATE_LIMIT_SIZE: u32 = 100;
+pub const GUEST_RATE_LIMIT_PERIOD_SEC: u64 = 60;
+pub const GUEST_RATE_LIMIT_SIZE: u32 = 10;
+// For all guests behind one IP address
+pub const GUEST_IP_RATE_LIMIT_PERIOD_SEC: u64 = 60;
+pub const GUEST_IP_RATE_LIMIT_SIZE: u32 = 30;
+pub const USER_RATE_LIMIT_MESSAGE: &str = "Too many requests. Please try again later";
+pub const GUEST_RATE_LIMIT_MESSAGE: &str =
+  "Too many requests. Sign in to continue, or try again later";
 pub const VIDEO_MIN_PROGRESS_VALUE: f64 = 0.0;
 pub const VIDEO_MAX_PROGRESS_VALUE: f64 = 1.0;
 pub static FILE_EXTENSIONS_WHITE_LIST: &[&str] = &["mp4"];

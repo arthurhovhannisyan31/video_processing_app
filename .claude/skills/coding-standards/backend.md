@@ -34,7 +34,7 @@ Read `docs/error-handling.md` before adding or changing errors. Summary:
 ## Patterns
 
 - Rate limiting only when `app_config.is_production`; push the limiter into `system_state.rate_limiters` so it is
-  cleaned up (pattern: `features/video/routes.rs`, `core/governor.rs`).
+  cleaned up (patterns: `features/auth/routes.rs` per IP, `features/video/rate_limit.rs` per owner).
 - Config comes from env through `AppConfig::from_env` (`src/core/app_config.rs`); missing vars are
   `StartupError::VarError`. Document new env vars in `modules/backend/README.md`.
 - Video: uploads go to a `TempDir`; `ffmpeg`/`ffprobe` run as child processes with timeouts. Requests only queue jobs,

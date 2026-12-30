@@ -50,6 +50,7 @@ the system routes, and used as the result type in some integration tests.
 | `Conflict(msg)`                | 409    | `ErrorBody { msg }`                                      |
 | `Gone(msg)`                    | 410    | `ErrorBody { msg }`                                      |
 | `RangeNotSatisfiable { size }` | 416    | `ErrorBody`, plus `Content-Range: bytes */<size>`        |
+| `TooManyRequests { message, retry_after_secs }` | 429 | `ErrorBody { message }`, plus `Retry-After` |
 | `Internal(msg)`                | 500    | `ErrorBody { "Internal server error" }`; `msg` is logged |
 | `ServiceUnavailable(msg)`      | 503    | empty; `msg` is logged                                   |
 | `InsufficientStorage(msg)`     | 507    | `ErrorBody` with a fixed "try again later" message       |
@@ -60,6 +61,8 @@ Notes:
 - `Validation` comes from `payload.validate()?` on DTOs deriving `validator::Validate` (auth routes).
 - `ServiceUnavailable` is used by the readiness probe (`features/system/routes.rs`) when the DB check
   fails.
+- `TooManyRequests` comes from the rate limits of the video routes (`features/video/rate_limit.rs`) and adds a
+  `Retry-After` header. The limits of the auth routes answer with `tower_governor`'s own plain-text 429.
 - `InsufficientStorage` isn't logged here. `FileService` (`features/files/service.rs`) logs `Storage is full` as an error
   when it happens, because workers store files without an HTTP response.
 

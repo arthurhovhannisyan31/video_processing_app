@@ -18,8 +18,9 @@ use crate::features::files::constants::{
 };
 use crate::features::jobs::constants::{STORAGE_CLEANUP_INTERVAL_SEC, STORAGE_RETENTION_DAYS};
 use crate::features::video::constants::{
-  GUEST_RETENTION_HOURS, VIDEO_INSPECT_TIMEOUT, VIDEO_MAX_BODY_SIZE, VIDEO_MAX_CONCURRENT_JOBS,
-  VIDEO_PROCESS_TIMEOUT, VIDEO_RATE_LIMIT_PERIOD, VIDEO_RATE_LIMIT_SIZE,
+  GUEST_IP_RATE_LIMIT_PERIOD_SEC, GUEST_IP_RATE_LIMIT_SIZE, GUEST_RATE_LIMIT_PERIOD_SEC,
+  GUEST_RATE_LIMIT_SIZE, GUEST_RETENTION_HOURS, USER_RATE_LIMIT_PERIOD_SEC, USER_RATE_LIMIT_SIZE,
+  VIDEO_INSPECT_TIMEOUT, VIDEO_MAX_BODY_SIZE, VIDEO_MAX_CONCURRENT_JOBS, VIDEO_PROCESS_TIMEOUT,
 };
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -62,7 +63,7 @@ impl AppConfig {
     let is_production = env::var("IS_PRODUCTION")
       .unwrap_or("false".to_string())
       .eq("true");
-    let video = VideoConfig::from_env()?;
+    let video = VideoConfig::from_env(is_production)?;
     let smtp = SmtpConfig::from_env(is_production)?;
     let storage = StorageConfig::from_env(is_production)?;
     let quota = QuotaConfig::from_env()?;
@@ -321,11 +322,72 @@ fn env_or_warn_in_production(
   Ok(value)
 }
 
+/// `size` requests can be made at once, then one more after each `period`
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct RateLimitConfig {
+  pub period: Duration,
+  pub size: u32,
+}
+
+impl RateLimitConfig {
+  /// Reads `{prefix}_PERIOD_SEC` and `{prefix}_SIZE`
+  fn from_env(
+    prefix: &str,
+    default_period_sec: u64,
+    default_size: u32,
+  ) -> Result<Self, ServerError> {
+    let period_name = format!("{prefix}_PERIOD_SEC");
+    let size_name = format!("{prefix}_SIZE");
+    let size = parse_limit(&size_name, env::var(&size_name).ok(), default_size.into())?;
+
+    Ok(Self {
+      period: parse_period(
+        &period_name,
+        env::var(&period_name).ok(),
+        default_period_sec,
+        Duration::from_secs(1),
+      )?,
+      size: u32::try_from(size)
+        .map_err(|_| StartupError::VarError(format!("{size_name} is too large")))?,
+    })
+  }
+}
+
+/// A guest request must pass both guest limits
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct VideoRateLimitsConfig {
+  pub user: RateLimitConfig,
+  pub guest: RateLimitConfig,
+  pub guest_ip: RateLimitConfig,
+}
+
+impl VideoRateLimitsConfig {
+  pub fn from_env() -> Result<Self, ServerError> {
+    Ok(Self {
+      user: RateLimitConfig::from_env(
+        "BACKEND_VIDEO_USER_RATE_LIMIT",
+        USER_RATE_LIMIT_PERIOD_SEC,
+        USER_RATE_LIMIT_SIZE,
+      )?,
+      guest: RateLimitConfig::from_env(
+        "BACKEND_VIDEO_GUEST_RATE_LIMIT",
+        GUEST_RATE_LIMIT_PERIOD_SEC,
+        GUEST_RATE_LIMIT_SIZE,
+      )?,
+      guest_ip: RateLimitConfig::from_env(
+        "BACKEND_VIDEO_GUEST_IP_RATE_LIMIT",
+        GUEST_IP_RATE_LIMIT_PERIOD_SEC,
+        GUEST_IP_RATE_LIMIT_SIZE,
+      )?,
+    })
+  }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct VideoConfig {
   pub max_body_size: usize,
-  pub rate_limit_period: u64,
-  pub rate_limit_size: u32,
+  /// `None` turns the limits off
+  pub rate_limits: Option<VideoRateLimitsConfig>,
   pub inspect_timeout: Duration,
   pub process_timeout: Duration,
   pub ffmpeg_threads: usize,
@@ -333,16 +395,12 @@ pub struct VideoConfig {
 }
 
 impl VideoConfig {
-  pub fn from_env() -> Result<Self, ServerError> {
+  pub fn from_env(is_production: bool) -> Result<Self, ServerError> {
     let max_body_size = env::var("BACKEND_VIDEO_MAX_BODY_SIZE")
       .unwrap_or(VIDEO_MAX_BODY_SIZE.to_string())
       .parse::<usize>()?;
-    let rate_limit_period = env::var("BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC")
-      .unwrap_or(VIDEO_RATE_LIMIT_PERIOD.to_string())
-      .parse::<u64>()?;
-    let rate_limit_size = env::var("BACKEND_VIDEO_RATE_LIMIT_SIZE")
-      .unwrap_or(VIDEO_RATE_LIMIT_SIZE.to_string())
-      .parse::<u32>()?;
+    // Read in any case, so that invalid values are found before production
+    let rate_limits = VideoRateLimitsConfig::from_env()?;
     let inspect_timeout = env::var("BACKEND_VIDEO_INSPECT_TIMEOUT")
       .unwrap_or(VIDEO_INSPECT_TIMEOUT.to_string())
       .parse::<u64>()?;
@@ -366,8 +424,7 @@ impl VideoConfig {
 
     Ok(Self {
       max_body_size,
-      rate_limit_period,
-      rate_limit_size,
+      rate_limits: is_production.then_some(rate_limits),
       inspect_timeout: Duration::from_secs(inspect_timeout),
       process_timeout: Duration::from_secs(process_timeout),
       ffmpeg_threads,

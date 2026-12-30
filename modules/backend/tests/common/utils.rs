@@ -55,8 +55,12 @@ pub async fn setup_server(pool: PgPool) -> Result<TestServer, ServerError> {
 pub async fn setup_router_with_email(
   pool: PgPool,
 ) -> Result<(Router, MockEmailSender), ServerError> {
-  let (router, _, email_sender) =
-    build_test_app(pool, Arc::new(ObjectFileStorage::in_memory())).await?;
+  let (router, _, email_sender) = build_test_app(
+    pool,
+    AppConfig::from_env()?,
+    Arc::new(ObjectFileStorage::in_memory()),
+  )
+  .await?;
 
   Ok((router, email_sender))
 }
@@ -74,9 +78,22 @@ pub async fn setup_app_with_storage(
   pool: PgPool,
   storage: Arc<dyn FileStorage>,
 ) -> Result<(Router, AppState), ServerError> {
-  let (router, app_state, _) = build_test_app(pool, storage).await?;
+  let (router, app_state, _) = build_test_app(pool, AppConfig::from_env()?, storage).await?;
 
   Ok((router, app_state))
+}
+
+/// Same as `setup_router`, with the given config instead of the one from the environment
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn setup_router_with_config(
+  pool: PgPool,
+  app_config: AppConfig,
+) -> Result<Router, ServerError> {
+  let storage = Arc::new(ObjectFileStorage::in_memory());
+  let (router, _, _) = build_test_app(pool, app_config, storage).await?;
+
+  Ok(router)
 }
 
 /// Same as `setup_router`, with the given file storage instead of the in-memory one
@@ -86,7 +103,7 @@ pub async fn setup_router_with_storage(
   pool: PgPool,
   storage: Arc<dyn FileStorage>,
 ) -> Result<Router, ServerError> {
-  let (router, _, _) = build_test_app(pool, storage).await?;
+  let (router, _, _) = build_test_app(pool, AppConfig::from_env()?, storage).await?;
 
   Ok(router)
 }
@@ -95,9 +112,9 @@ pub async fn setup_router_with_storage(
 #[allow(dead_code)]
 async fn build_test_app(
   pool: PgPool,
+  app_config: AppConfig,
   storage: Arc<dyn FileStorage>,
 ) -> Result<(Router, AppState, MockEmailSender), ServerError> {
-  let app_config = AppConfig::from_env()?;
   let session_store = build_session_store(pool.clone(), &app_config).await?;
 
   let email_sender = MockEmailSender::default();
@@ -194,8 +211,14 @@ pub fn processing_payload(file_id: &str) -> Value {
 #[cfg(test)]
 #[allow(dead_code)]
 pub async fn get_authorization_token(server: &TestServer) -> String {
+  get_authorization_token_of(server, FIRST_EMAIL).await
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub async fn get_authorization_token_of(server: &TestServer, email: &str) -> String {
   let authentication_request = AuthRequest {
-    email: "test@test.com".into(),
+    email: email.into(),
     password: "Testtest1!".into(),
   };
 

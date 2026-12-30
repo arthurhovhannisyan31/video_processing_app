@@ -28,7 +28,8 @@ Only the backend has tests. Frontend verification is `yarn check`.
   `utils::setup_router_with_email(pool)` to assert on sent emails via `MockEmailSender`.
 - Build paths with `utils::with_base_route(routes::X)` — no hard-coded URLs. Shared values in
   `tests/common/constants.rs`.
-- Send `X-Forwarded-For` on routes behind the rate limiter's IP extractor.
+- Rate limits are off in tests. Turn them on with `config.video.rate_limits` and `utils::setup_router_with_config`, use
+  small sizes and long periods, and send `X-Forwarded-For`.
 - Assert status codes and, for errors, deserialize `ErrorBody` and check `message`.
 - Cover the success path and every error status documented in the route's `#[utoipa::path]`.
 - Media files live in `tests/fixtures/media/`; reuse the existing edge cases (audio only, truncated, dual audio,

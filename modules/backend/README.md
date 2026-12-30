@@ -144,8 +144,12 @@ Notes:
   - Output formats: `mp4`, `mkv`, `mov`, `webm`. `webm` needs VP9 and `mov` needs H.264. The output file name uses the requested format's extension.
 - Password reset tokens are stored hashed, expire after `BACKEND_PASSWORD_RESET_TTL_MIN` minutes (default 30), and can
   be requested at most once per minute per user. A successful reset invalidates JWTs issued before it.
-- The two video POST routes enforce a max upload body size. In production, auth routes, the video POST
-  routes and `/video/ws` are rate limited per IP via `tower_governor`; the other job and file routes aren't.
+- The two video POST routes enforce a max upload body size. In production, auth routes are rate limited
+  per IP via `tower_governor`. The video POST routes and `/video/ws` share one budget per user, whatever token or IP
+  address they use. Guests have a smaller budget per session, and all guests behind one IP address share another. Over the
+  limit they get `429` with `Retry-After` and a message. The other job and file routes aren't limited.
+- The client's IP address comes from `X-Forwarded-For`, so the proxy in front must overwrite that header, as the nginx
+  configs do.
 
 ## Prerequisites
 
@@ -173,7 +177,9 @@ Key variables:
 | `BACKEND_STORAGE_RETENTION_DAYS`                                        | days after which jobs of users expire (default 30)                      |
 | `BACKEND_STORAGE_CLEANUP_INTERVAL_SEC`                                  | seconds between two cleanup runs (default 3600)                         |
 | `BACKEND_VIDEO_MAX_BODY_SIZE`                                           | max multipart upload size in bytes (default 5 MB)                       |
-| `BACKEND_VIDEO_RATE_LIMIT_PERIOD_SEC` / `BACKEND_VIDEO_RATE_LIMIT_SIZE` | video rate limiter period/burst, production only (default 60 / 100)     |
+| `BACKEND_VIDEO_USER_RATE_LIMIT_PERIOD_SEC` / `_SIZE`                    | video rate limit per user, production only: `SIZE` requests at once, then one more every `PERIOD_SEC` seconds (default 60 / 100) |
+| `BACKEND_VIDEO_GUEST_RATE_LIMIT_PERIOD_SEC` / `_SIZE`                   | the same per guest session (default 60 / 10)                            |
+| `BACKEND_VIDEO_GUEST_IP_RATE_LIMIT_PERIOD_SEC` / `_SIZE`                | the same for all guests behind one IP address (default 60 / 30)         |
 | `BACKEND_VIDEO_INSPECT_TIMEOUT` / `BACKEND_VIDEO_PROCESS_TIMEOUT`       | `ffprobe`/`ffmpeg` timeouts in seconds (default 20 / 300)               |
 | `BACKEND_VIDEO_FFMPEG_THREADS`                                          | encoder threads per ffmpeg job (default: available CPUs / cgroup quota) |
 | `BACKEND_VIDEO_MAX_CONCURRENT_JOBS`                                     | workers, each running one ffmpeg job at a time (default 8)               |

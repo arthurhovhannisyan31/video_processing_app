@@ -40,6 +40,7 @@ pub fn build_cors_layer(app_config: Arc<AppConfig>) -> CorsLayer {
       header::ACCEPT_RANGES,
       header::CONTENT_LENGTH,
       header::CONTENT_DISPOSITION,
+      header::RETRY_AFTER,
     ])
     .allow_credentials(true)
 }

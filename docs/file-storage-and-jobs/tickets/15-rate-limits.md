@@ -31,13 +31,13 @@ Signed-in users and guests get separate rate limits, keyed by who they are rathe
 
 ## Acceptance criteria
 
-- [ ] A user is limited by their own budget, independent of IP and of other users behind the same IP
-- [ ] Signing in again, or using a new token, doesn't reset a user's budget
-- [ ] A guest is limited per session; a new session from the same IP still hits the per-IP limit
-- [ ] A guest at their limit can continue straight away by signing in
-- [ ] An invalid token gets 401, not 429, and doesn't use any budget
-- [ ] GET routes are never rate limited
-- [ ] The session id doesn't appear in logs, including rate-limit warnings
+- [x] A user is limited by their own budget, independent of IP and of other users behind the same IP
+- [x] Signing in again, or using a new token, doesn't reset a user's budget
+- [x] A guest is limited per session; a new session from the same IP still hits the per-IP limit
+- [x] A guest at their limit can continue straight away by signing in
+- [x] An invalid token gets 401, not 429, and doesn't use any budget
+- [x] GET routes are never rate limited
+- [x] The session id doesn't appear in logs, including rate-limit warnings
 
 ## Tests
 
